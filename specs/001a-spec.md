@@ -1,6 +1,6 @@
 # 001a — Skeleton and Inbox capture
 
-**Status:** Ready
+**Status:** Done
 
 ## Goal
 A deployed app where the user can capture tasks into an Inbox from a phone and a computer, then edit and complete them.
@@ -17,13 +17,13 @@ A deployed app where the user can capture tasks into an Inbox from a phone and a
 - Login (not currently planned)
 
 ## Acceptance criteria
-- [ ] `just dev`, `just test` and `docker compose up` work
-- [ ] Capture with `q` or the + button adds to the bottom of the Inbox
-- [ ] Edit title and description inline; changes survive reload
-- [ ] `x` completes the selected task in a desktop browser (stays struck through until reload) and reopens it
-- [ ] Swipe right completes a task on mobile
-- [ ] Cannot create or save a task without a title
-- [ ] Data survives a container restart (`docker compose down` then `up`)
+- [x] `just dev`, `just test` and `docker compose up` work
+- [x] Capture with `q` or the + button adds to the bottom of the Inbox
+- [x] Edit title and description inline; changes survive reload
+- [x] `x` completes the selected task in a desktop browser (stays struck through until reload) and reopens it
+- [x] Swipe right completes a task on mobile
+- [x] Cannot create or save a task without a title
+- [x] Data survives a container restart (`docker compose down` then `up`)
 
 ## Notes
 - Task fields: title, description, status (open/done/dropped), do_at, due_at, completed_at, project_id, area_id, created_at, updated_at. Create all the columns now, in a logical order, even though only the Inbox is used.
