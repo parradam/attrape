@@ -1,6 +1,6 @@
 # 001b — Clarify and engage
 
-**Status:** Ready
+**Status:** Done
 
 ## Goal
 I can sort Inbox tasks into Next Actions, Waiting and Someday, complete or drop them, and see each of these as a view, along with Completed and Dropped.
@@ -24,18 +24,18 @@ I can sort Inbox tasks into Next Actions, Waiting and Someday, complete or drop 
 - Paging, search, manual ordering and bulk actions
 
 ## Acceptance criteria
-- [ ] Every task appears in exactly one view, as set out in the Views table
-- [ ] After the migration, tasks completed in 001a are in Completed and open ones are in the Inbox
-- [ ] Each key and swipe does what the Keys table says, and nothing else
-- [ ] A moved task leaves the current view straight away
-- [ ] A completed, dropped, reopened or restored task stays in place until reload, then appears in its new view
-- [ ] Until reload, a done task is muted and struck through, a dropped task is muted, and a reopened or restored task looks open
-- [ ] Completed and Dropped show each task's list
-- [ ] In every view, including Completed and Dropped, `j`/`k`, arrows and clicking select a task, `Enter` edits it and `Escape` deselects it
-- [ ] The sidebar on desktop and the menu on mobile reach every view
-- [ ] On mobile, an expanded open task has a button for each list and one to drop; an expanded done or dropped task has one to reopen or restore
-- [ ] Each view has its own URL, which survives a reload
-- [ ] Quick capture always adds to the Inbox; from another view it shows a brief "Added to Inbox" toast
+- [x] Every task appears in exactly one view, as set out in the Views table
+- [x] After the migration, tasks completed in 001a are in Completed and open ones are in the Inbox
+- [x] Each key and swipe does what the Keys table says, and nothing else
+- [x] A moved task leaves the current view straight away
+- [x] A completed, dropped, reopened or restored task stays in place until reload, then appears in its new view
+- [x] Until reload, a done task is muted and struck through, a dropped task is muted, and a reopened or restored task looks open
+- [x] Completed and Dropped show each task's list
+- [x] In every view, including Completed and Dropped, `j`/`k`, arrows and clicking select a task, `Enter` edits it and `Escape` deselects it
+- [x] The sidebar on desktop and the menu on mobile reach every view
+- [x] On mobile, an expanded open task has a button for each list and one to drop; an expanded done or dropped task has one to reopen or restore
+- [x] Each view has its own URL, which survives a reload
+- [x] Quick capture always adds to the Inbox; from another view it shows a brief "Added to Inbox" toast
 
 ## Notes
 - A task has a `list`, which says where it belongs, and a `status`: open, done or dropped. Open tasks appear in their list's view. Completed and Dropped come from `status`, so `list` holds only the four lists a task can be moved to.

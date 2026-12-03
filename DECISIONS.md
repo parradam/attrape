@@ -95,3 +95,8 @@ Choices that would be expensive to reverse. Never rewrite an entry; add a new on
 
 ## 2026-11-22: The timezone setting moves to 001d
 **Decision:** Updates "How dates and times work", which said the timezone would be decided in 001b. 001b shows no dates, so `TZ` is decided in 001d, with Today and Upcoming.
+
+## 2026-12-03: How features are specified, planned and tested
+**Decision:** A spec is a goal plus numbered examples of what I'll see, with no technical detail. A plan opens with the decisions I need to make and a plain-English test table covering every example. A fresh subagent reviews the plan before I approve those two sections. Each step's tests are written and seen to fail first, kept in a `WIP:` commit, then folded into one commit with the code, so every commit in a PR passes. UI steps are also checked by running the app. Fixes and tweaks skip the spec and plan. Done specs are history; the code, this file and ARCHITECTURE.md are current.
+**Why:** In 001a and 001b, behaviour was decided in the plan's assumptions, tests were described only in prose, and nothing showed what was planned compared with what was built. Approving plain-English tests is a check I can make; proving the order of commits isn't.
+**Alternatives:** Red and green commits in the history (I want every commit to pass). A hook such as tdd-guard that blocks code until a test fails, or mutation testing to check test quality; both add tools, so they're left until after 001c.
