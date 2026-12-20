@@ -1070,3 +1070,15 @@ test.each([
   expect(onNavigate).not.toHaveBeenCalled();
   expect(hint()).toBeNull();
 });
+
+test("the Go to hint hides the toast until it goes", async () => {
+  await moveBuyMilkToWaiting();
+  expect(toastText()).toBe("Moved to Waiting");
+
+  await press("g");
+  expect(toast()).toBeNull();
+  expect(hint()).not.toBeNull();
+
+  await press("Escape");
+  expect(toastText()).toBe("Moved to Waiting");
+});
