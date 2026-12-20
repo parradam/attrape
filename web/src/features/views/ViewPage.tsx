@@ -253,6 +253,7 @@ export function ViewPage({
             message={toast.message}
             onDone={() => setToast(null)}
             durationMs={toast.undo ? 5000 : 2000}
+            hidden={prefix === "g"}
             action={toast.undo ? { label: "Undo", onClick: () => void step("undo") } : undefined}
           />
         )}
