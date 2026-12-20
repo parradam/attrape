@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { cleanup, fireEvent, render } from "@testing-library/react";
+import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { useShortcuts } from "./useShortcuts";
 
 afterEach(cleanup);
@@ -35,5 +35,52 @@ test("ignores keys typed into fields", () => {
   const { getByLabelText } = render(<Harness onQ={onQ} />);
   fireEvent.keyDown(getByLabelText("field"), { key: "q" });
   fireEvent.keyDown(getByLabelText("notes"), { key: "q" });
+  expect(onQ).not.toHaveBeenCalled();
+});
+
+function SequenceHarness({ onGN, onN }: { onGN: () => void; onN: () => void }) {
+  const { prefix } = useShortcuts({ "g n": onGN, n: onN });
+  return <p>{prefix ?? "none"}</p>;
+}
+
+test("a two-key sequence runs its handler, and not the second key's", () => {
+  const onGN = vi.fn();
+  const onN = vi.fn();
+  const { getByText } = render(<SequenceHarness onGN={onGN} onN={onN} />);
+  fireEvent.keyDown(window, { key: "g" });
+  expect(getByText("g")).toBeTruthy();
+  fireEvent.keyDown(window, { key: "n" });
+  expect(onGN).toHaveBeenCalledTimes(1);
+  expect(onN).not.toHaveBeenCalled();
+  expect(getByText("none")).toBeTruthy();
+});
+
+test("a sequence ends after 1 second", () => {
+  vi.useFakeTimers();
+  try {
+    const onGN = vi.fn();
+    const onN = vi.fn();
+    const { getByText } = render(<SequenceHarness onGN={onGN} onN={onN} />);
+    fireEvent.keyDown(window, { key: "g" });
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(getByText("none")).toBeTruthy();
+    fireEvent.keyDown(window, { key: "n" });
+    expect(onN).toHaveBeenCalledTimes(1);
+    expect(onGN).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("shortcuts do nothing when disabled", () => {
+  const onQ = vi.fn();
+  function Disabled() {
+    useShortcuts({ q: onQ }, { enabled: false });
+    return null;
+  }
+  render(<Disabled />);
+  fireEvent.keyDown(window, { key: "q" });
   expect(onQ).not.toHaveBeenCalled();
 });

@@ -179,3 +179,18 @@ test("history is gone after a reload", async () => {
   expect(revert).not.toHaveBeenCalled();
   expect(screen.getByRole("status").firstChild?.textContent).toBe("Nothing to undo");
 });
+
+test.each(views)("g then the view's key goes to %s", async (path, view) => {
+  await renderAt(path === "/inbox" ? "/dropped" : "/inbox");
+  const key = { inbox: "i", next: "n", waiting: "w", someday: "s", completed: "c", dropped: "d" }[
+    view
+  ];
+
+  await act(async () => {
+    fireEvent.keyDown(window, { key: "g" });
+    fireEvent.keyDown(window, { key });
+  });
+
+  expect(window.location.pathname).toBe(path);
+  expect(await screen.findByText(`A task in ${view}`)).toBeTruthy();
+});

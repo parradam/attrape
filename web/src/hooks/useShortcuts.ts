@@ -1,6 +1,10 @@
-import { useEffect, useEffectEvent } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 export type Shortcuts = Partial<Record<string, (e: KeyboardEvent) => void>>;
+
+// SEQUENCE_MS is how long the first key of a sequence such as "g n" waits for
+// the second.
+const SEQUENCE_MS = 1000;
 
 // isTyping reports whether a key press belongs to a text field.
 export function isTyping(target: EventTarget | null): boolean {
@@ -9,10 +13,50 @@ export function isTyping(target: EventTarget | null): boolean {
 }
 
 // useShortcuts calls the handler for e.key on keydown anywhere in the page.
-// Keys are ignored while typing in a field or with a modifier held.
-export function useShortcuts(shortcuts: Shortcuts) {
+// Keys are ignored while typing in a field, with a modifier held, or when
+// enabled is false.
+//
+// A shortcut can also be two keys, such as "g n". After the first key, the
+// next one only finishes the sequence: if it isn't part of one, or nothing
+// follows within a second, nothing happens. prefix is the first key while it's
+// waiting, so the page can show a hint.
+export function useShortcuts(
+  shortcuts: Shortcuts,
+  { enabled = true }: { enabled?: boolean } = {},
+): { prefix: string | null } {
+  // pending holds the first key of a sequence for the key handler, which can
+  // run twice before a render; prefix shows it.
+  const pending = useRef<string | null>(null);
+  const [prefix, setPrefix] = useState<string | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+
+  function startSequence(key: string) {
+    pending.current = key;
+    setPrefix(key);
+    timer.current = setTimeout(endSequence, SEQUENCE_MS);
+  }
+
+  function endSequence() {
+    clearTimeout(timer.current);
+    pending.current = null;
+    setPrefix(null);
+  }
+
   const onKeyDown = useEffectEvent((e: KeyboardEvent) => {
-    if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || isTyping(e.target)) return;
+    if (!enabled || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (isTyping(e.target)) return;
+    const first = pending.current;
+    if (first !== null) {
+      e.preventDefault();
+      endSequence();
+      shortcuts[`${first} ${e.key}`]?.(e);
+      return;
+    }
+    if (Object.keys(shortcuts).some((k) => k.startsWith(`${e.key} `))) {
+      e.preventDefault();
+      startSequence(e.key);
+      return;
+    }
     const handler = shortcuts[e.key];
     if (handler) {
       e.preventDefault();
@@ -22,6 +66,11 @@ export function useShortcuts(shortcuts: Shortcuts) {
 
   useEffect(() => {
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      clearTimeout(timer.current);
+    };
   }, []);
+
+  return { prefix: enabled ? prefix : null };
 }

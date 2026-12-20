@@ -988,3 +988,85 @@ test("a failed undo shows the error and can be tried again", async () => {
   );
   expect(titles()).toEqual(["Buy milk", "Call the bank"]);
 });
+
+// Go to
+
+function hint() {
+  return screen.queryByText("Go to…");
+}
+
+test("g shows a hint for 1 second, then the next key acts as normal", async () => {
+  vi.spyOn(tasksApi, "move").mockResolvedValue(task(1, "Buy milk", { list: "next" }));
+  const onNavigate = vi.fn();
+  render(<ViewPage view={viewById.inbox} onNavigate={onNavigate} />);
+  await select("Buy milk");
+  vi.useFakeTimers();
+  try {
+    await press("g");
+    expect(hint()).not.toBeNull();
+    await act(async () => {
+      vi.advanceTimersByTime(999);
+    });
+    expect(hint()).not.toBeNull();
+    await act(async () => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(hint()).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+
+  await press("n");
+  expect(tasksApi.move).toHaveBeenCalledWith(1, "next");
+  expect(onNavigate).not.toHaveBeenCalled();
+});
+
+test("g then n goes to Next Actions and moves no task", async () => {
+  const spies = spyOnActions();
+  const onNavigate = vi.fn();
+  render(<ViewPage view={viewById.inbox} onNavigate={onNavigate} />);
+  await select("Buy milk");
+
+  await press("g");
+  await press("n");
+
+  expect(onNavigate).toHaveBeenCalledWith("/next");
+  for (const spy of spies) expect(spy).not.toHaveBeenCalled();
+  expect(hint()).toBeNull();
+});
+
+test.each(["x", "Escape"])("g then %s does nothing", async (key) => {
+  const spies = spyOnActions();
+  const onNavigate = vi.fn();
+  render(<ViewPage view={viewById.inbox} onNavigate={onNavigate} />);
+  await select("Buy milk");
+
+  await press("g");
+  await press(key);
+
+  expect(onNavigate).not.toHaveBeenCalled();
+  for (const spy of spies) expect(spy).not.toHaveBeenCalled();
+  expect(hint()).toBeNull();
+  expect(selectedTitle()).toBe("Buy milk");
+});
+
+test.each([
+  ["the task editor", () => openEditor("Buy milk").then(() => screen.getByLabelText("Title"))],
+  [
+    "quick capture",
+    async () => {
+      await press("q");
+      return screen.getByLabelText("Title");
+    },
+  ],
+])("g then n typed in %s is left to the field", async (_, field) => {
+  const onNavigate = vi.fn();
+  render(<ViewPage view={viewById.inbox} onNavigate={onNavigate} />);
+  const input = await field();
+
+  expect(fireEvent.keyDown(input, { key: "g" })).toBe(true);
+  expect(fireEvent.keyDown(input, { key: "n" })).toBe(true);
+
+  expect(onNavigate).not.toHaveBeenCalled();
+  expect(hint()).toBeNull();
+});
