@@ -118,3 +118,64 @@ test("Escape closes the mobile menu", async () => {
   fireEvent.keyDown(window, { key: "Escape" });
   expect(screen.queryByRole("navigation", { name: "Choose a view" })).toBeNull();
 });
+
+async function selectAndPress(title: string, key: string) {
+  fireEvent.click(await screen.findByText(title));
+  await act(async () => {
+    fireEvent.keyDown(window, { key });
+  });
+}
+
+function changeView(name: string) {
+  const sidebar = screen.getByRole("navigation", { name: "Views" });
+  return act(async () => {
+    fireEvent.click(within(sidebar).getByRole("link", { name }));
+  });
+}
+
+test("u undoes a change made in another view, staying in the current one", async () => {
+  vi.mocked(tasksApi.view).mockImplementation((view) =>
+    Promise.resolve([task(view === "inbox" ? 1 : 2, `A task in ${view}`)]),
+  );
+  vi.spyOn(tasksApi, "move").mockResolvedValue(task(1, "A task in inbox", { list: "next" }));
+  const revert = vi
+    .spyOn(tasksApi, "revert")
+    .mockResolvedValue(task(1, "A task in inbox", { list: "inbox" }));
+  await renderAt("/inbox");
+  await selectAndPress("A task in inbox", "n");
+  await changeView("Waiting");
+  await screen.findByText("A task in waiting");
+
+  await act(async () => {
+    fireEvent.keyDown(window, { key: "u" });
+  });
+
+  expect(revert).toHaveBeenCalledWith(
+    1,
+    expect.objectContaining({ list: "next" }),
+    expect.objectContaining({ list: "inbox" }),
+  );
+  expect(window.location.pathname).toBe("/waiting");
+  expect(
+    within(screen.getByRole("list", { name: "Waiting" }))
+      .getAllByRole("listitem")
+      .map((li) => li.textContent),
+  ).toEqual(["A task in waiting"]);
+  expect(screen.getByRole("status").firstChild?.textContent).toBe("Undone: moved to Next Actions");
+});
+
+test("history is gone after a reload", async () => {
+  vi.spyOn(tasksApi, "move").mockResolvedValue(task(1, "A task in inbox", { list: "next" }));
+  const revert = vi.spyOn(tasksApi, "revert");
+  await renderAt("/inbox");
+  await selectAndPress("A task in inbox", "n");
+
+  cleanup();
+  await renderAt("/inbox");
+  await act(async () => {
+    fireEvent.keyDown(window, { key: "u" });
+  });
+
+  expect(revert).not.toHaveBeenCalled();
+  expect(screen.getByRole("status").firstChild?.textContent).toBe("Nothing to undo");
+});

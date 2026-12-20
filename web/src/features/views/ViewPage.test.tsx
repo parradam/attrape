@@ -1,10 +1,17 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { ApiError } from "../../api/client";
-import { tasksApi } from "../../api/tasks";
+import { tasksApi, type Task, type TaskState } from "../../api/tasks";
 import { task } from "../../test/task";
-import { viewById, views } from "./views";
-import { ViewPage } from "./ViewPage";
+import { useUndoHistory } from "../undo/useUndoHistory";
+import { viewById, views, type View } from "./views";
+import { ViewPage as Page } from "./ViewPage";
+
+// ViewPage renders the page with its own undo history, as App gives it.
+function ViewPage(props: { view: View; onNavigate: (path: string) => void }) {
+  const history = useUndoHistory();
+  return <Page {...props} history={history} />;
+}
 
 afterEach(() => {
   cleanup();
@@ -641,4 +648,343 @@ test("quick capture in the Inbox shows the task and no toast", async () => {
 
   expect(titles()).toEqual(["Buy milk", "Call the bank", "Book dentist"]);
   expect(screen.queryByRole("status")).toBeNull();
+});
+
+// Undo and redo
+
+const titleOf: Record<number, string> = { 1: "Buy milk", 2: "Call the bank" };
+
+// mockRevert makes the server accept every revert and return the task in its
+// new state.
+function mockRevert() {
+  return vi
+    .spyOn(tasksApi, "revert")
+    .mockImplementation((id: number, _from: TaskState, to: TaskState) =>
+      Promise.resolve(task(id, titleOf[id], to)),
+    );
+}
+
+function toast() {
+  return screen.queryByRole("status");
+}
+
+function toastText() {
+  return toast()?.firstChild?.textContent;
+}
+
+const waiting = (id: number) => task(id, titleOf[id], { list: "waiting" });
+const doneTask = (id: number) =>
+  task(id, titleOf[id], { status: "done", completed_at: "2026-10-24T10:00:00.000000Z" });
+const droppedTask = (id: number) => task(id, titleOf[id], { status: "dropped" });
+
+async function moveBuyMilkToWaiting() {
+  vi.spyOn(tasksApi, "move").mockResolvedValue(waiting(1));
+  await renderInbox();
+  await select("Buy milk");
+  await press("w");
+}
+
+test("a change shows a toast with Undo for 5 seconds", async () => {
+  vi.spyOn(tasksApi, "move").mockResolvedValue(waiting(1));
+  await renderInbox();
+  await select("Buy milk");
+  vi.useFakeTimers();
+  try {
+    await press("w");
+
+    expect(toastText()).toBe("Moved to Waiting");
+    expect(within(toast() as HTMLElement).getByRole("button", { name: "Undo" })).toBeTruthy();
+    await act(async () => {
+      vi.advanceTimersByTime(4900);
+    });
+    expect(toast()).not.toBeNull();
+    await act(async () => {
+      vi.advanceTimersByTime(100);
+    });
+    expect(toast()).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test.each([
+  ["c", "Completed"],
+  ["d", "Dropped"],
+] as const)("pressing %s shows %s with Undo", async (key, message) => {
+  vi.spyOn(tasksApi, "complete").mockResolvedValue(doneTask(1));
+  vi.spyOn(tasksApi, "drop").mockResolvedValue(droppedTask(1));
+  await renderInbox();
+  await select("Buy milk");
+  await press(key);
+  expect(toastText()).toBe(message);
+  expect(within(toast() as HTMLElement).getByRole("button", { name: "Undo" })).toBeTruthy();
+});
+
+test("the checkbox, a swipe and the card's Drop button show a toast with Undo", async () => {
+  vi.spyOn(tasksApi, "complete").mockResolvedValue(doneTask(1));
+  vi.spyOn(tasksApi, "drop").mockResolvedValue(droppedTask(2));
+  await renderInbox();
+
+  await act(async () => {
+    fireEvent.click(screen.getByRole("checkbox", { name: "Complete “Buy milk”" }));
+  });
+  expect(toastText()).toBe("Completed");
+
+  cleanup();
+  await renderInbox();
+  await swipeRight(rowOf("Buy milk"));
+  expect(toastText()).toBe("Completed");
+
+  const card = await openEditor("Call the bank");
+  await act(async () => {
+    fireEvent.click(within(card).getByRole("button", { name: "Drop" }));
+  });
+  expect(toastText()).toBe("Dropped");
+  expect(within(toast() as HTMLElement).getByRole("button", { name: "Undo" })).toBeTruthy();
+});
+
+test.each([
+  ["completed", doneTask(1), "Reopened"],
+  ["dropped", droppedTask(1), "Restored"],
+] as const)("in %s, o shows a toast with Undo", async (id, start, message) => {
+  vi.mocked(tasksApi.view).mockResolvedValue([start]);
+  vi.spyOn(tasksApi, "reopen").mockResolvedValue(task(1, "Buy milk"));
+  render(<ViewPage view={viewById[id]} onNavigate={() => undefined} />);
+  await select("Buy milk");
+  await press("o");
+  expect(toastText()).toBe(message);
+  expect(within(toast() as HTMLElement).getByRole("button", { name: "Undo" })).toBeTruthy();
+});
+
+test("a key that changes nothing shows no toast and leaves nothing to undo", async () => {
+  vi.mocked(tasksApi.view).mockResolvedValue([doneTask(1)]);
+  vi.spyOn(tasksApi, "complete").mockResolvedValue(doneTask(1));
+  const revert = mockRevert();
+  render(<ViewPage view={viewById.completed} onNavigate={() => undefined} />);
+  await select("Buy milk");
+
+  await press("c");
+  expect(toast()).toBeNull();
+
+  await press("u");
+  expect(toastText()).toBe("Nothing to undo");
+  expect(revert).not.toHaveBeenCalled();
+});
+
+test("u undoes a move, bringing the task back to its place, selected", async () => {
+  const revert = mockRevert();
+  await moveBuyMilkToWaiting();
+  expect(titles()).toEqual(["Call the bank"]);
+
+  await press("u");
+
+  expect(revert).toHaveBeenCalledWith(
+    1,
+    expect.objectContaining({ list: "waiting" }),
+    expect.objectContaining({ list: "inbox" }),
+  );
+  expect(titles()).toEqual(["Buy milk", "Call the bank"]);
+  expect(selectedTitle()).toBe("Buy milk");
+  expect(toastText()).toBe("Undone: moved to Waiting");
+});
+
+test("the toast's Undo button undoes the change", async () => {
+  const revert = mockRevert();
+  await moveBuyMilkToWaiting();
+
+  await act(async () => {
+    fireEvent.click(within(toast() as HTMLElement).getByRole("button", { name: "Undo" }));
+  });
+
+  expect(revert).toHaveBeenCalledTimes(1);
+  expect(titles()).toEqual(["Buy milk", "Call the bank"]);
+  expect(selectedTitle()).toBe("Buy milk");
+  expect(toastText()).toBe("Undone: moved to Waiting");
+});
+
+test.each([
+  ["c", doneTask(1)],
+  ["d", droppedTask(1)],
+] as const)("undoing %s leaves the task in place, looking open", async (key, changed) => {
+  vi.spyOn(tasksApi, "complete").mockResolvedValue(changed);
+  vi.spyOn(tasksApi, "drop").mockResolvedValue(changed);
+  mockRevert();
+  await renderInbox();
+  await select("Buy milk");
+  await press(key);
+
+  await press("u");
+
+  expect(titles()).toEqual(["Buy milk", "Call the bank"]);
+  expect(screen.getByRole("checkbox", { name: "Complete “Buy milk”" })).toBeTruthy();
+  expect(screen.getByText("Buy milk").className).not.toContain("line-through");
+});
+
+test.each([
+  ["completed", doneTask(1), "Reopen", "line-through"],
+  ["dropped", droppedTask(1), "Restore", "text-muted"],
+] as const)(
+  "in %s, undoing o leaves the task in place as it was",
+  async (id, start, verb, style) => {
+    vi.mocked(tasksApi.view).mockResolvedValue([start]);
+    vi.spyOn(tasksApi, "reopen").mockResolvedValue(task(1, "Buy milk"));
+    mockRevert();
+    render(<ViewPage view={viewById[id]} onNavigate={() => undefined} />);
+    await select("Buy milk");
+    await press("o");
+
+    await press("u");
+
+    expect(screen.getByRole("checkbox", { name: `${verb} “Buy milk”` })).toBeTruthy();
+    expect(screen.getByText("Buy milk").className).toContain(style);
+  },
+);
+
+test("u keeps going back through earlier changes until there are none", async () => {
+  vi.spyOn(tasksApi, "complete").mockResolvedValue(doneTask(2));
+  const revert = mockRevert();
+  await moveBuyMilkToWaiting();
+  await select("Call the bank");
+  await press("c");
+
+  await press("u");
+  expect(revert).toHaveBeenLastCalledWith(2, expect.anything(), expect.anything());
+  await press("u");
+  expect(revert).toHaveBeenLastCalledWith(1, expect.anything(), expect.anything());
+  await press("u");
+  expect(revert).toHaveBeenCalledTimes(2);
+  expect(toastText()).toBe("Nothing to undo");
+});
+
+test("r redoes an undone move, and the task leaves the view again", async () => {
+  const revert = mockRevert();
+  await moveBuyMilkToWaiting();
+  await press("u");
+
+  await press("r");
+
+  expect(revert).toHaveBeenLastCalledWith(
+    1,
+    expect.objectContaining({ list: "inbox" }),
+    expect.objectContaining({ list: "waiting" }),
+  );
+  expect(titles()).toEqual(["Call the bank"]);
+  expect(toastText()).toBe("Redone: moved to Waiting");
+});
+
+test("redoing a complete leaves the task in place, struck through", async () => {
+  vi.spyOn(tasksApi, "complete").mockResolvedValue(doneTask(1));
+  mockRevert();
+  await renderInbox();
+  await select("Buy milk");
+  await press("c");
+  await press("u");
+
+  await press("r");
+
+  expect(titles()).toEqual(["Buy milk", "Call the bank"]);
+  expect(screen.getByText("Buy milk").className).toContain("line-through");
+  expect(toastText()).toBe("Redone: completed");
+});
+
+test("a new change after undoing leaves nothing to redo", async () => {
+  vi.spyOn(tasksApi, "complete").mockResolvedValue(doneTask(2));
+  mockRevert();
+  await moveBuyMilkToWaiting();
+  await press("u");
+  await select("Call the bank");
+  await press("c");
+
+  await press("r");
+
+  expect(toastText()).toBe("Nothing to redo");
+});
+
+test("u and r with no history say there's nothing to do", async () => {
+  const revert = mockRevert();
+  await renderInbox();
+  await press("u");
+  expect(toastText()).toBe("Nothing to undo");
+  await press("r");
+  expect(toastText()).toBe("Nothing to redo");
+  expect(revert).not.toHaveBeenCalled();
+});
+
+test.each([
+  ["the task editor", () => openEditor("Call the bank").then(() => screen.getByLabelText("Title"))],
+  [
+    "quick capture",
+    async () => {
+      await press("q");
+      return screen.getByLabelText("Title");
+    },
+  ],
+])("u, r and ⌘Z in %s are left to the field", async (_, field) => {
+  const revert = mockRevert();
+  await moveBuyMilkToWaiting();
+  const input = await field();
+
+  for (const key of [{ key: "u" }, { key: "r" }, { key: "z", metaKey: true }]) {
+    expect(fireEvent.keyDown(input, key)).toBe(true); // not prevented
+  }
+  await act(async () => undefined);
+
+  expect(revert).not.toHaveBeenCalled();
+});
+
+test("u and r do nothing while an undo or a change is waiting for the server", async () => {
+  let finish: (t: Task) => void = () => undefined;
+  const revert = vi
+    .spyOn(tasksApi, "revert")
+    .mockReturnValue(new Promise((resolve) => (finish = resolve)));
+  await moveBuyMilkToWaiting();
+
+  await press("u");
+  await press("u");
+  await press("r");
+  expect(revert).toHaveBeenCalledTimes(1);
+  await act(async () => finish(task(1, "Buy milk")));
+
+  let finishComplete: (t: Task) => void = () => undefined;
+  vi.spyOn(tasksApi, "complete").mockReturnValue(
+    new Promise((resolve) => (finishComplete = resolve)),
+  );
+  await select("Call the bank");
+  await press("c");
+  await press("u");
+  expect(revert).toHaveBeenCalledTimes(1);
+  await act(async () => finishComplete(doneTask(2)));
+});
+
+test("a refused undo says the task has changed, and the next u goes further back", async () => {
+  vi.spyOn(tasksApi, "complete").mockResolvedValue(doneTask(2));
+  const revert = mockRevert();
+  await moveBuyMilkToWaiting();
+  await select("Call the bank");
+  await press("c");
+  revert.mockRejectedValueOnce(new ApiError("the task has changed", 409));
+
+  await press("u");
+  expect(toastText()).toBe("Can't undo: the task has changed");
+
+  await press("u");
+  expect(revert).toHaveBeenLastCalledWith(1, expect.anything(), expect.anything());
+});
+
+test("a failed undo shows the error and can be tried again", async () => {
+  const revert = mockRevert();
+  await moveBuyMilkToWaiting();
+  revert.mockRejectedValueOnce(new ApiError("something went wrong", 500));
+
+  await press("u");
+  expect(screen.getByRole("alert").textContent).toBe("Something went wrong.");
+
+  await press("u");
+  expect(revert).toHaveBeenCalledTimes(2);
+  expect(revert).toHaveBeenLastCalledWith(
+    1,
+    expect.objectContaining({ list: "waiting" }),
+    expect.objectContaining({ list: "inbox" }),
+  );
+  expect(titles()).toEqual(["Buy milk", "Call the bank"]);
 });

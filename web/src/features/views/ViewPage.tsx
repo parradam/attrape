@@ -6,12 +6,14 @@ import { AddButton } from "../../components/AddButton";
 import { Toast } from "../../components/Toast";
 import { QuickCapture } from "../tasks/QuickCapture";
 import { TaskRow } from "../tasks/TaskRow";
+import type { UndoHistory } from "../undo/useUndoHistory";
 import { ViewMenu } from "./ViewMenu";
 import { viewById, views, type View } from "./views";
 
 type Props = {
   view: View;
   onNavigate: (path: string) => void;
+  history: UndoHistory;
 };
 
 // ViewPage lists the tasks in one view. A task completed, dropped, reopened
@@ -21,14 +23,16 @@ type Props = {
 // Changes wait for the server and show the task it returns, so the rules
 // about which changes do nothing (such as moving a done task) live only on
 // the server.
-export function ViewPage({ view, onNavigate }: Props) {
+export function ViewPage({ view, onNavigate, history }: Props) {
   const [tasks, setTasks] = useState<Task[] | null>(null);
   const [error, setError] = useState("");
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [capturing, setCapturing] = useState(false);
-  // toast.id restarts the toast when the same message is shown again.
-  const [toast, setToast] = useState<{ id: number; message: string } | null>(null);
+  // toast.id restarts the toast when the same message is shown again. A toast
+  // for a change has an Undo button and shows for longer.
+  const [toast, setToast] = useState<{ id: number; message: string; undo?: boolean } | null>(null);
+  const toastCount = useRef(0);
   // pending holds tasks with a change in flight; further changes wait.
   const pending = useRef(new Set<number>());
 
@@ -66,6 +70,8 @@ export function ViewPage({ view, onNavigate }: Props) {
     c: () => selected && void change(selected, tasksApi.complete),
     d: () => selected && void change(selected, tasksApi.drop),
     o: () => selected && void change(selected, tasksApi.reopen),
+    u: () => void step("undo"),
+    r: () => void step("redo"),
     ...moveKeys,
     Enter: () => selected && setEditingId(selected.id),
     Escape: () => setSelectedId(null),
@@ -81,9 +87,13 @@ export function ViewPage({ view, onNavigate }: Props) {
     void change(task, task.status === "open" ? tasksApi.complete : tasksApi.reopen);
   }
 
-  // change sends a change to the server and shows the task it returns. A task
-  // whose list no longer matches this view leaves it, and the selection moves
-  // to the next task down, or the one above if it was the last.
+  function showToast(message: string, undo = false) {
+    toastCount.current += 1;
+    setToast({ id: toastCount.current, message, undo });
+  }
+
+  // change sends a change to the server, shows the task it returns, and
+  // records it so it can be undone.
   async function change(task: Task, call: (id: number) => Promise<Task>) {
     if (pending.current.has(task.id)) return;
     pending.current.add(task.id);
@@ -91,20 +101,58 @@ export function ViewPage({ view, onNavigate }: Props) {
     try {
       const updated = await call(task.id);
       setError("");
-      if (view.list && updated.list !== view.list) {
-        const i = before.findIndex((t) => t.id === task.id);
-        const rest = before.filter((t) => t.id !== task.id);
-        // rest[i] is the next task down; past the end, the one above.
-        const neighbour = rest.at(Math.min(i, rest.length - 1));
-        setTasks((ts) => ts?.filter((t) => t.id !== task.id) ?? null);
-        setSelectedId((id) => (id === task.id ? (neighbour?.id ?? null) : id));
-      } else {
-        replace(updated);
-      }
+      place(updated, before);
+      const label = history.record(task, updated);
+      if (label) showToast(label, true);
     } catch (err) {
       setError(errorMessage(err));
     } finally {
       pending.current.delete(task.id);
+    }
+  }
+
+  // step undoes or redoes the latest change, in any view. It does nothing
+  // while a change is waiting for the server.
+  async function step(direction: "undo" | "redo") {
+    if (pending.current.size > 0) return;
+    const before = tasks ?? [];
+    try {
+      const result = await (direction === "undo" ? history.undo() : history.redo());
+      if (!result) return;
+      setError("");
+      if (result.task) place(result.task, before);
+      showToast(result.message);
+    } catch (err) {
+      setError(errorMessage(err));
+    }
+  }
+
+  // place shows a task the server returned, given the tasks shown before.
+  // When its list no longer matches this view, it leaves, and the selection
+  // moves to the next task down, or the one above if it was the last. When an
+  // open task now belongs here but isn't shown, as after undoing a move, the
+  // view reloads to put it in its place, and it's selected. A status change
+  // leaves the task in place until the next load.
+  function place(task: Task, before: Task[]) {
+    const shown = before.some((t) => t.id === task.id);
+    if (view.list && task.list !== view.list) {
+      if (!shown) return;
+      const i = before.findIndex((t) => t.id === task.id);
+      const rest = before.filter((t) => t.id !== task.id);
+      // rest[i] is the next task down; past the end, the one above.
+      const neighbour = rest.at(Math.min(i, rest.length - 1));
+      setTasks((ts) => ts?.filter((t) => t.id !== task.id) ?? null);
+      setSelectedId((id) => (id === task.id ? (neighbour?.id ?? null) : id));
+    } else if (shown) {
+      replace(task);
+    } else if (view.list && task.status === "open") {
+      tasksApi.view(view.id).then(
+        (ts) => {
+          setTasks(ts);
+          setSelectedId(task.id);
+        },
+        (err: unknown) => setError(errorMessage(err)),
+      );
     }
   }
 
@@ -166,14 +214,22 @@ export function ViewPage({ view, onNavigate }: Props) {
                 setTasks((ts) => [...(ts ?? []), task]);
                 setSelectedId(task.id);
               } else {
-                setToast({ id: task.id, message: "Added to Inbox" });
+                showToast("Added to Inbox");
               }
               setCapturing(false);
             }}
           />
         )}
 
-        {toast && <Toast key={toast.id} message={toast.message} onDone={() => setToast(null)} />}
+        {toast && (
+          <Toast
+            key={toast.id}
+            message={toast.message}
+            onDone={() => setToast(null)}
+            durationMs={toast.undo ? 5000 : 2000}
+            action={toast.undo ? { label: "Undo", onClick: () => void step("undo") } : undefined}
+          />
+        )}
       </main>
     </div>
   );
