@@ -33,6 +33,7 @@ func New(st *store.Store, static fs.FS) http.Handler {
 	mux.HandleFunc("POST /api/tasks/{id}/drop", a.dropTask)
 	mux.HandleFunc("POST /api/tasks/{id}/reopen", a.reopenTask)
 	mux.HandleFunc("POST /api/tasks/{id}/move", a.moveTask)
+	mux.HandleFunc("POST /api/tasks/{id}/revert", a.revertTask)
 	mux.Handle("/api/", http.NotFoundHandler())
 	mux.Handle("/", spa(static))
 	return mux
@@ -146,6 +147,21 @@ func (a *api) reopenTask(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// revertTask puts a task back from one state to another, for undo and redo.
+func (a *api) revertTask(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		From domain.State `json:"from"`
+		To   domain.State `json:"to"`
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+
+	a.updateTask(w, r, func(t *domain.Task) error {
+		return t.Revert(req.From, req.To)
+	})
+}
+
 // updateTask loads the task named in the path, applies change and saves it.
 func (a *api) updateTask(w http.ResponseWriter, r *http.Request, change func(*domain.Task) error) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
@@ -185,8 +201,11 @@ type errorBody struct {
 // writeError maps domain and store errors to HTTP responses.
 func writeError(w http.ResponseWriter, err error) {
 	switch {
-	case errors.Is(err, domain.ErrTitleRequired), errors.Is(err, domain.ErrInvalidList):
+	case errors.Is(err, domain.ErrTitleRequired), errors.Is(err, domain.ErrInvalidList),
+		errors.Is(err, domain.ErrInvalidState):
 		writeJSON(w, http.StatusBadRequest, errorBody{err.Error()})
+	case errors.Is(err, domain.ErrChanged):
+		writeJSON(w, http.StatusConflict, errorBody{err.Error()})
 	case errors.Is(err, store.ErrNotFound):
 		writeJSON(w, http.StatusNotFound, errorBody{err.Error()})
 	default:

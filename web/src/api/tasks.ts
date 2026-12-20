@@ -23,6 +23,14 @@ export interface Task {
   updated_at: string;
 }
 
+// TaskState is the part of a task that moves and status changes affect. Undo
+// and redo put a task back to an earlier TaskState with tasksApi.revert.
+export type TaskState = Pick<Task, "status" | "list" | "completed_at" | "updated_at">;
+
+export function stateOf({ status, list, completed_at, updated_at }: Task): TaskState {
+  return { status, list, completed_at, updated_at };
+}
+
 export const tasksApi = {
   view: (view: ViewName) => request<Task[]>("GET", `/api/views/${view}`),
   create: (title: string, description: string) =>
@@ -34,4 +42,8 @@ export const tasksApi = {
   // reopen reopens a done task or restores a dropped one.
   reopen: (id: number) => request<Task>("POST", `/api/tasks/${id}/reopen`),
   move: (id: number, list: List) => request<Task>("POST", `/api/tasks/${id}/move`, { list }),
+  // revert puts a task back from one state to another, exactly. The server
+  // answers 409 if the task is no longer in the from state.
+  revert: (id: number, from: TaskState, to: TaskState) =>
+    request<Task>("POST", `/api/tasks/${id}/revert`, { from, to }),
 };
