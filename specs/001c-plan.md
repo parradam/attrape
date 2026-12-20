@@ -92,3 +92,9 @@
   - Docs: DECISIONS.md entries for revert as one exact action that the server checks, and for history kept only in the browser. ARCHITECTURE.md gets the endpoint and the new feature folders.
 
 ## Changes during the build
+- **Overlay element (step 6):** the overlay is a `div` with `role="dialog"` over a backdrop, like `QuickCapture`, not the `<dialog>` element section 4 named. That matches the existing dialog and works in jsdom. It behaves as planned.
+- **Sequence state (step 5):** `useShortcuts` keeps the waiting first key in a ref as well as in state, so a second key arriving before a re-render still finishes the sequence.
+- **The hint hides the toast (found in M1):** with both showing, the toast's edges showed around the narrower "Go to…" pill. The toast is now hidden while the hint shows and comes back after, which is what D8 meant by covering it. Fixed in its own commit with a test.
+- **Optional props:** `ViewPage`'s `shortcutsEnabled` and `onShowShortcuts` are optional, so tests can render it without an overlay.
+- **M4:** the browser tool can only send mouse events, so the swipe in M4 was checked by T11 only. On a mobile-width page, tapping the checkbox and then the toast's Undo was checked by hand.
+

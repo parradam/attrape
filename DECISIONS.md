@@ -100,3 +100,13 @@ Choices that would be expensive to reverse. Never rewrite an entry; add a new on
 **Decision:** A spec is a goal plus numbered examples of what I'll see, with no technical detail. A plan opens with the decisions I need to make and a plain-English test table covering every example. A fresh subagent reviews the plan before I approve those two sections. Each step's tests are written and seen to fail first, kept in a `WIP:` commit, then folded into one commit with the code, so every commit in a PR passes. UI steps are also checked by running the app. Fixes and tweaks skip the spec and plan. Done specs are history; the code, this file and ARCHITECTURE.md are current.
 **Why:** In 001a and 001b, behaviour was decided in the plan's assumptions, tests were described only in prose, and nothing showed what was planned compared with what was built. Approving plain-English tests is a check I can make; proving the order of commits isn't.
 **Alternatives:** Red and green commits in the history (I want every commit to pass). A hook such as tdd-guard that blocks code until a test fails, or mutation testing to check test quality; both add tools, so they're left until after 001c.
+
+## 2026-12-20: Undo and redo use one exact revert, checked by the server
+**Decision:** `POST /api/tasks/{id}/revert {from, to}` puts a task back from one state (status, list, completed time, updated time) to another, using `(*Task).Revert` in `internal/domain`. Undo reverts a change from its after state to its before state; redo goes the other way. The server refuses with 409 if the task's status, list or completed time no longer match `from`, and with 400 if `to` isn't a state a task can be in. A task edited since keeps the time of its edit.
+**Why:** Sending the opposite action isn't exact: completing again gives a new completed time and dropping again a new updated time, so an undone reopen or restore would jump to the top of Completed or Dropped. One action for every case also means the browser doesn't need to know which action undoes which.
+**Alternatives:** Opposite actions (`reopen` for `complete` and so on), which are simpler but not exact. A history table on the server, which would let history survive a reload, but 001c doesn't need it.
+
+## 2026-12-20: Undo history lives only in the browser tab
+**Decision:** `useUndoHistory` in `features/undo` keeps the undo and redo steps in memory. `App` owns it, so it lasts across view changes but not a reload. Each step holds the task's id, its before and after states, and the toast wording.
+**Why:** The spec wants history gone after a reload, and a single user doesn't need it shared between devices.
+**Revisit if:** history should survive a reload or follow you between devices.
