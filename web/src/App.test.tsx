@@ -194,3 +194,54 @@ test.each(views)("g then the view's key goes to %s", async (path, view) => {
   expect(window.location.pathname).toBe(path);
   expect(await screen.findByText(`A task in ${view}`)).toBeTruthy();
 });
+
+function overlay() {
+  return screen.queryByRole("dialog", { name: "Keyboard shortcuts" });
+}
+
+function key(k: string) {
+  return act(async () => {
+    fireEvent.keyDown(window, { key: k });
+  });
+}
+
+test("? opens the shortcut overlay, and Escape or ? closes it", async () => {
+  await renderAt("/inbox");
+  await key("?");
+  expect(overlay()).not.toBeNull();
+  await key("Escape");
+  expect(overlay()).toBeNull();
+
+  await key("?");
+  expect(overlay()).not.toBeNull();
+  await key("?");
+  expect(overlay()).toBeNull();
+});
+
+test("the sidebar's Keyboard shortcuts link opens the overlay, and clicking outside closes it", async () => {
+  await renderAt("/inbox");
+  const sidebar = screen.getByRole("navigation", { name: "Views" });
+  fireEvent.click(within(sidebar).getByRole("button", { name: "Keyboard shortcuts" }));
+  expect(overlay()).not.toBeNull();
+
+  fireEvent.mouseDown(screen.getByTestId("shortcuts-backdrop"));
+  expect(overlay()).toBeNull();
+});
+
+test("while the overlay is open, other shortcuts do nothing", async () => {
+  const move = vi.spyOn(tasksApi, "move");
+  const revert = vi.spyOn(tasksApi, "revert");
+  await renderAt("/inbox");
+  await key("?");
+
+  for (const k of ["j", "n", "u", "g", "i"]) await key(k);
+
+  expect(
+    screen.queryAllByRole("listitem").some((li) => li.getAttribute("aria-selected") === "true"),
+  ).toBe(false);
+  expect(move).not.toHaveBeenCalled();
+  expect(revert).not.toHaveBeenCalled();
+  expect(screen.queryByRole("status")).toBeNull();
+  expect(window.location.pathname).toBe("/inbox");
+  expect(overlay()).not.toBeNull();
+});

@@ -14,6 +14,10 @@ type Props = {
   view: View;
   onNavigate: (path: string) => void;
   history: UndoHistory;
+  // shortcutsEnabled is false while something above the page, such as the
+  // shortcut overlay, has the keyboard.
+  shortcutsEnabled?: boolean;
+  onShowShortcuts?: () => void;
 };
 
 // ViewPage lists the tasks in one view. A task completed, dropped, reopened
@@ -23,7 +27,13 @@ type Props = {
 // Changes wait for the server and show the task it returns, so the rules
 // about which changes do nothing (such as moving a done task) live only on
 // the server.
-export function ViewPage({ view, onNavigate, history }: Props) {
+export function ViewPage({
+  view,
+  onNavigate,
+  history,
+  shortcutsEnabled = true,
+  onShowShortcuts,
+}: Props) {
   const [tasks, setTasks] = useState<Task[] | null>(null);
   const [error, setError] = useState("");
   const [selectedId, setSelectedId] = useState<number | null>(null);
@@ -66,22 +76,26 @@ export function ViewPage({ view, onNavigate, history }: Props) {
     views.map(({ key, path }) => [`g ${key}`, () => onNavigate(path)]),
   );
 
-  const { prefix } = useShortcuts({
-    q: () => setCapturing(true),
-    j: () => move(1),
-    k: () => move(-1),
-    ArrowDown: () => move(1),
-    ArrowUp: () => move(-1),
-    c: () => selected && void change(selected, tasksApi.complete),
-    d: () => selected && void change(selected, tasksApi.drop),
-    o: () => selected && void change(selected, tasksApi.reopen),
-    u: () => void step("undo"),
-    r: () => void step("redo"),
-    ...moveKeys,
-    ...goKeys,
-    Enter: () => selected && setEditingId(selected.id),
-    Escape: () => setSelectedId(null),
-  });
+  const { prefix } = useShortcuts(
+    {
+      q: () => setCapturing(true),
+      j: () => move(1),
+      k: () => move(-1),
+      ArrowDown: () => move(1),
+      ArrowUp: () => move(-1),
+      c: () => selected && void change(selected, tasksApi.complete),
+      d: () => selected && void change(selected, tasksApi.drop),
+      o: () => selected && void change(selected, tasksApi.reopen),
+      u: () => void step("undo"),
+      r: () => void step("redo"),
+      ...moveKeys,
+      ...goKeys,
+      "?": () => onShowShortcuts?.(),
+      Enter: () => selected && setEditingId(selected.id),
+      Escape: () => setSelectedId(null),
+    },
+    { enabled: shortcutsEnabled },
+  );
 
   function replace(task: Task) {
     setTasks((ts) => ts?.map((t) => (t.id === task.id ? task : t)) ?? null);
