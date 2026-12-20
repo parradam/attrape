@@ -1,6 +1,6 @@
 # 001c — Navigation and Undo
 
-**Status:** Draft
+**Status:** Ready
 
 ## Goal
 I can go to any view from the keyboard, see every shortcut in one place, and undo or redo a move or status change I didn't mean.

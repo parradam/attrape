@@ -1,7 +1,7 @@
 # 001c — Plan
 
 **Spec:** 001c-spec.md
-**Status:** Draft
+**Status:** Approved
 
 ## 1. Decisions for you
 - D1. How undo and redo reach the server. **Recommend:** one new action, "revert". Sending the opposite action isn't exact: undoing a reopen by completing again gives the task a new completed time, so it jumps to the top of Completed, and undoing a restore by dropping again does the same in Dropped (E11). Revert takes the task's state before and after a change (status, list, completed time and updated time) and puts the earlier one back. Redo is the same call the other way round. The server checks the rules; the browser only remembers the steps. No new dependency or table.

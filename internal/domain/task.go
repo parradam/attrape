@@ -150,3 +150,22 @@ func cleanTitle(title string) (string, error) {
 	}
 	return title, nil
 }
+
+// State is the part of a task that moves and status changes affect.
+type State struct {
+	Status      Status     `json:"status"`
+	List        List       `json:"list"`
+	CompletedAt *time.Time `json:"completed_at"`
+	UpdatedAt   time.Time  `json:"updated_at"`
+}
+
+var (
+	ErrChanged      = errors.New("stub")
+	ErrInvalidState = errors.New("stub")
+)
+
+func (t *Task) State() State { return State{} }
+
+func (s State) Equal(o State) bool { return false }
+
+func (t *Task) Revert(from, to State) error { return nil }
