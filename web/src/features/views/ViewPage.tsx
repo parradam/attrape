@@ -61,7 +61,12 @@ export function ViewPage({ view, onNavigate, history }: Props) {
     ]),
   );
 
-  useShortcuts({
+  // g plus a view's key goes to that view.
+  const goKeys = Object.fromEntries(
+    views.map(({ key, path }) => [`g ${key}`, () => onNavigate(path)]),
+  );
+
+  const { prefix } = useShortcuts({
     q: () => setCapturing(true),
     j: () => move(1),
     k: () => move(-1),
@@ -73,6 +78,7 @@ export function ViewPage({ view, onNavigate, history }: Props) {
     u: () => void step("undo"),
     r: () => void step("redo"),
     ...moveKeys,
+    ...goKeys,
     Enter: () => selected && setEditingId(selected.id),
     Escape: () => setSelectedId(null),
   });
@@ -220,6 +226,12 @@ export function ViewPage({ view, onNavigate, history }: Props) {
             }}
           />
         )}
+
+        {prefix === "g" ? (
+          <p className="fixed bottom-[calc(5.5rem+env(safe-area-inset-bottom))] left-1/2 z-30 -translate-x-1/2 rounded-full bg-ink px-4 py-2 text-sm text-white shadow-card md:bottom-8">
+            Go to…
+          </p>
+        ) : null}
 
         {toast && (
           <Toast
