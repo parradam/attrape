@@ -4,7 +4,7 @@
 **Status:** Draft
 
 ## 1. Decisions for you
-- D1. How undo and redo reach the server. **Recommend:** one new action, "revert", which takes the task's state before and after a change (status, list, completed time and updated time) and puts it back. Undo reverts from after to before, and redo from before to after, so both are exact (E11). The server checks the rules; the browser only remembers the steps. No new dependency or table.
+- D1. How undo and redo reach the server. **Recommend:** one new action, "revert". Sending the opposite action isn't exact: undoing a reopen by completing again gives the task a new completed time, so it jumps to the top of Completed, and undoing a restore by dropping again does the same in Dropped (E11). Revert takes the task's state before and after a change (status, list, completed time and updated time) and puts the earlier one back. Redo is the same call the other way round. The server checks the rules; the browser only remembers the steps. No new dependency or table.
 - D2. Undoing a task that has changed since, for example one reopened on another device. **Recommend:** the server refuses if the task's status, list or completed time no longer match what the change left. The toast says "Can't undo: the task has changed", and that step is removed from the history.
 - D3. Editing a task's title or description between a change and its undo. **Recommend:** the undo still goes through and the edit is kept. The task keeps the time of the edit as its updated time, so in Dropped it stays at the top, as editing already does there.
 - D4. A key that does nothing, such as `c` on a done task. **Recommend:** no toast and no undo step, because nothing changed.
