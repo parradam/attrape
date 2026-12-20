@@ -32,6 +32,11 @@ var (
 	ErrTitleRequired = errors.New("title is required")
 	// ErrInvalidList is returned for a list name that isn't one of the four.
 	ErrInvalidList = errors.New("list must be inbox, next, waiting or someday")
+	// ErrChanged is returned by Revert when the task has changed since the
+	// state it was asked to revert from.
+	ErrChanged = errors.New("the task has changed")
+	// ErrInvalidState is returned by Revert for a state no task can be in.
+	ErrInvalidState = errors.New("invalid task state")
 )
 
 // ParseList returns the list with the given name, or ErrInvalidList.
@@ -151,7 +156,8 @@ func cleanTitle(title string) (string, error) {
 	return title, nil
 }
 
-// State is the part of a task that moves and status changes affect.
+// State is the part of a task that moves and status changes affect. Undo and
+// redo put a task back to an earlier State with Revert.
 type State struct {
 	Status      Status     `json:"status"`
 	List        List       `json:"list"`
@@ -159,13 +165,66 @@ type State struct {
 	UpdatedAt   time.Time  `json:"updated_at"`
 }
 
-var (
-	ErrChanged      = errors.New("stub")
-	ErrInvalidState = errors.New("stub")
-)
+// State returns the task's current State.
+func (t *Task) State() State {
+	return State{Status: t.Status, List: t.List, CompletedAt: t.CompletedAt, UpdatedAt: t.UpdatedAt}
+}
 
-func (t *Task) State() State { return State{} }
+// Equal reports whether two states are the same, comparing times as instants.
+func (s State) Equal(o State) bool {
+	return s.Status == o.Status && s.List == o.List &&
+		sameTime(s.CompletedAt, o.CompletedAt) && s.UpdatedAt.Equal(o.UpdatedAt)
+}
 
-func (s State) Equal(o State) bool { return false }
+// Revert puts the task back from one State to another, exactly, for undo and
+// redo. It returns ErrChanged if the task's status, list or completed time no
+// longer match from, and ErrInvalidState if to isn't a state a task can be in.
+// Either way the task is unchanged. A task edited since from keeps the time of
+// its edit; otherwise it gets to's updated time.
+func (t *Task) Revert(from, to State) error {
+	if err := to.valid(); err != nil {
+		return err
+	}
+	if t.Status != from.Status || t.List != from.List || !sameTime(t.CompletedAt, from.CompletedAt) {
+		return ErrChanged
+	}
+	if t.UpdatedAt.Equal(from.UpdatedAt) {
+		t.UpdatedAt = stamp(to.UpdatedAt)
+	}
+	t.Status = to.Status
+	t.List = to.List
+	t.CompletedAt = nil
+	if to.CompletedAt != nil {
+		completed := stamp(*to.CompletedAt)
+		t.CompletedAt = &completed
+	}
+	return nil
+}
 
-func (t *Task) Revert(from, to State) error { return nil }
+// valid reports whether a task can be in s: a known status and list, with a
+// completed time if and only if it's done.
+func (s State) valid() error {
+	if _, err := ParseList(string(s.List)); err != nil {
+		return ErrInvalidState
+	}
+	switch s.Status {
+	case StatusDone:
+		if s.CompletedAt == nil {
+			return ErrInvalidState
+		}
+	case StatusOpen, StatusDropped:
+		if s.CompletedAt != nil {
+			return ErrInvalidState
+		}
+	default:
+		return ErrInvalidState
+	}
+	return nil
+}
+
+func sameTime(a, b *time.Time) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.Equal(*b)
+}
