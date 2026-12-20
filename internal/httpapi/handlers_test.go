@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -225,4 +226,101 @@ func TestViewsFlow(t *testing.T) {
 		t.Errorf("restored %+v, want open in waiting", restored)
 	}
 	check("restored", map[string][]string{"waiting": {"Buy milk"}})
+}
+
+// revert asks the server to put task id back from one state to another.
+func revert(t *testing.T, h http.Handler, id int64, from, to domain.State) *httptest.ResponseRecorder {
+	t.Helper()
+	body, err := json.Marshal(map[string]domain.State{"from": from, "to": to})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return do(t, h, http.MethodPost, fmt.Sprintf("/api/tasks/%d/revert", id), string(body))
+}
+
+func TestRevertComplete(t *testing.T) {
+	h := newTestHandler(t)
+	do(t, h, http.MethodPost, "/api/tasks", `{"title":"Buy milk"}`)
+	before := decodeTask(t, do(t, h, http.MethodPost, "/api/tasks/1/move", `{"list":"next"}`))
+	after := decodeTask(t, do(t, h, http.MethodPost, "/api/tasks/1/complete", ""))
+
+	rec := revert(t, h, 1, after.State(), before.State())
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body %s)", rec.Code, rec.Body.String())
+	}
+
+	if got := decodeTask(t, rec); !got.State().Equal(before.State()) {
+		t.Errorf("state = %+v, want %+v", got.State(), before.State())
+	}
+	if got := viewTitles(t, h, "next"); !slices.Equal(got, []string{"Buy milk"}) {
+		t.Errorf("next = %v, want the task back", got)
+	}
+	if got := viewTitles(t, h, "completed"); len(got) != 0 {
+		t.Errorf("completed = %v, want empty", got)
+	}
+}
+
+func TestRevertReopenKeepsCompletedOrder(t *testing.T) {
+	h := newTestHandler(t)
+	for _, title := range []string{"First", "Second", "Third"} {
+		do(t, h, http.MethodPost, "/api/tasks", `{"title":"`+title+`"}`)
+	}
+	var before domain.Task
+	for _, id := range []string{"1", "2", "3"} {
+		done := decodeTask(t, do(t, h, http.MethodPost, "/api/tasks/"+id+"/complete", ""))
+		if id == "2" {
+			before = done
+		}
+	}
+	want := viewTitles(t, h, "completed") // Third, Second, First
+	after := decodeTask(t, do(t, h, http.MethodPost, "/api/tasks/2/reopen", ""))
+
+	rec := revert(t, h, 2, after.State(), before.State())
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body %s)", rec.Code, rec.Body.String())
+	}
+
+	if got := decodeTask(t, rec); got.CompletedAt == nil || !got.CompletedAt.Equal(*before.CompletedAt) {
+		t.Errorf("completed_at = %v, want %v", got.CompletedAt, before.CompletedAt)
+	}
+	if got := viewTitles(t, h, "completed"); !slices.Equal(got, want) {
+		t.Errorf("completed = %v, want %v", got, want)
+	}
+}
+
+func TestRevertStatusCodes(t *testing.T) {
+	h := newTestHandler(t)
+	created := decodeTask(t, do(t, h, http.MethodPost, "/api/tasks", `{"title":"Buy milk"}`))
+	open := created.State()
+	done := open
+	done.Status = domain.StatusDone
+	done.CompletedAt = &open.UpdatedAt
+	invalid := open
+	invalid.List = "later"
+
+	tests := []struct {
+		name     string
+		id       int64
+		from, to domain.State
+		want     int
+	}{
+		{"task has changed", 1, done, open, http.StatusConflict},
+		{"invalid state", 1, open, invalid, http.StatusBadRequest},
+		{"missing task", 999, open, done, http.StatusNotFound},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := revert(t, h, tt.id, tt.from, tt.to)
+			if rec.Code != tt.want {
+				t.Errorf("status = %d, want %d (body %s)", rec.Code, tt.want, rec.Body.String())
+			}
+			var body struct{ Error string }
+			if err := json.NewDecoder(rec.Body).Decode(&body); err != nil || body.Error == "" {
+				t.Errorf("body has no error message (err %v)", err)
+			}
+		})
+	}
+	if rec := do(t, h, http.MethodPost, "/api/tasks/1/revert", `{`); rec.Code != http.StatusBadRequest {
+		t.Errorf("bad JSON: status = %d, want 400", rec.Code)
+	}
 }
