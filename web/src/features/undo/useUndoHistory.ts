@@ -34,30 +34,28 @@ function newHistory(): UndoHistory {
   let redone: Step[] = [];
   let busy = false;
 
-  // step reverts the latest step on from, then moves it onto to.
-  async function step(
-    from: Step[],
-    to: Step[],
-    direction: "undo" | "redo",
-  ): Promise<UndoResult | null> {
+  // step reverts the latest step that can be undone or redone. It takes the
+  // step off before waiting, so a change recorded meanwhile lands on top of the
+  // history; then it moves the step across, drops it if the task has changed,
+  // or puts it back to try again after any other error.
+  async function step(direction: "undo" | "redo"): Promise<UndoResult | null> {
     if (busy) return null;
-    const s = from.at(-1);
+    const s = (direction === "undo" ? undone : redone).pop();
     if (!s) return { message: direction === "undo" ? "Nothing to undo" : "Nothing to redo" };
     busy = true;
     try {
       const [fromState, toState] = direction === "undo" ? [s.after, s.before] : [s.before, s.after];
       const task = await tasksApi.revert(s.id, fromState, toState);
-      from.pop();
-      to.push(s);
+      (direction === "undo" ? redone : undone).push(s);
       return {
         task,
         message: direction === "undo" ? describeUndo(s.label) : describeRedo(s.label),
       };
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
-        from.pop();
         return { message: `Can't ${direction}: the task has changed` };
       }
+      (direction === "undo" ? undone : redone).push(s);
       throw err;
     } finally {
       busy = false;
@@ -73,7 +71,7 @@ function newHistory(): UndoHistory {
       }
       return label;
     },
-    undo: () => step(undone, redone, "undo"),
-    redo: () => step(redone, undone, "redo"),
+    undo: () => step("undo"),
+    redo: () => step("redo"),
   };
 }

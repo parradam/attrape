@@ -1082,3 +1082,17 @@ test("the Go to hint hides the toast until it goes", async () => {
   await press("Escape");
   expect(toastText()).toBe("Moved to Waiting");
 });
+
+test("changes do nothing while an undo is waiting for the server", async () => {
+  let finish: (t: Task) => void = () => undefined;
+  vi.spyOn(tasksApi, "revert").mockReturnValue(new Promise((resolve) => (finish = resolve)));
+  const complete = vi.spyOn(tasksApi, "complete");
+  await moveBuyMilkToWaiting();
+
+  await press("u");
+  await select("Call the bank");
+  await press("c");
+  expect(complete).not.toHaveBeenCalled();
+
+  await act(async () => finish(task(1, "Buy milk")));
+});

@@ -98,3 +98,4 @@
 - **Optional props:** `ViewPage`'s `shortcutsEnabled` and `onShowShortcuts` are optional, so tests can render it without an overlay.
 - **M4:** the browser tool can only send mouse events, so the swipe in M4 was checked by T11 only. On a mobile-width page, tapping the checkbox and then the toast's Undo was checked by hand.
 
+- **Code review fixes:** changes now wait while an undo or redo is in flight, as `u` and `r` already waited for changes (extending D10), and the history takes a step off before the request so a change made meanwhile can't scramble it. Undoing a reopen or restore now brings the task back into Completed or Dropped even after it has left the list. The server's revert also refuses a missing updated or completed time, and a list change on a done or dropped task.
