@@ -9,10 +9,11 @@ I can go to any view from the keyboard, see every shortcut in one place, and und
 
 ### Go to
 - [x] E1. Pressing `g` then `n` goes to Next Actions, the same as clicking it in the sidebar. `g` then `i`, `w`, `s`, `c` or `d` goes to Inbox, Waiting, Someday, Completed or Dropped.
-- [x] E2. After `g`, a small "Go to…" hint appears until the next key or about a second has passed.
+- [x] E2. After `g`, a small "Go to…" hint appears until the next key or a second and a half has passed.
 - [x] E3. `g` followed by `n` moves no task, even with one selected: after `g`, the next key only picks a view.
-- [x] E4. `g` followed by any other key, by Escape, or by nothing for about a second does nothing, and the hint goes away.
+- [x] E4. `g` followed by any other key, by Escape, or by nothing for a second and a half does nothing, and the hint goes away.
 - [x] E5. `g` does nothing while I'm typing in a field.
+- [x] E22. If `g` times out, keys pressed in the next quarter of a second do nothing, so a `d` meant for `g d` but pressed too late doesn't drop the selected task. A finished go-to, such as `g n`, has no such pause.
 
 ### Shortcut overlay
 - [x] E6. Pressing `?` opens an overlay listing every shortcut, grouped: go to, move, complete and drop, select and edit, undo and redo, capture.

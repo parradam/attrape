@@ -995,7 +995,7 @@ function hint() {
   return screen.queryByText("Go to…");
 }
 
-test("g shows a hint for 1 second, then the next key acts as normal", async () => {
+test("g shows a hint for 1.5 seconds, then after 0.25 seconds keys act as normal", async () => {
   vi.spyOn(tasksApi, "move").mockResolvedValue(task(1, "Buy milk", { list: "next" }));
   const onNavigate = vi.fn();
   render(<ViewPage view={viewById.inbox} onNavigate={onNavigate} />);
@@ -1005,13 +1005,16 @@ test("g shows a hint for 1 second, then the next key acts as normal", async () =
     await press("g");
     expect(hint()).not.toBeNull();
     await act(async () => {
-      vi.advanceTimersByTime(999);
+      vi.advanceTimersByTime(1499);
     });
     expect(hint()).not.toBeNull();
     await act(async () => {
       vi.advanceTimersByTime(1);
     });
     expect(hint()).toBeNull();
+    await act(async () => {
+      vi.advanceTimersByTime(250);
+    });
   } finally {
     vi.useRealTimers();
   }
@@ -1019,6 +1022,29 @@ test("g shows a hint for 1 second, then the next key acts as normal", async () =
   await press("n");
   expect(tasksApi.move).toHaveBeenCalledWith(1, "next");
   expect(onNavigate).not.toHaveBeenCalled();
+});
+
+test("a d just after g times out doesn't drop the task", async () => {
+  const drop = vi.spyOn(tasksApi, "drop").mockResolvedValue(droppedTask(1));
+  render(<ViewPage view={viewById.inbox} onNavigate={() => undefined} />);
+  await select("Buy milk");
+  vi.useFakeTimers();
+  try {
+    await press("g");
+    await act(async () => {
+      vi.advanceTimersByTime(1500);
+    });
+    await press("d");
+    expect(drop).not.toHaveBeenCalled();
+    await act(async () => {
+      vi.advanceTimersByTime(250);
+    });
+  } finally {
+    vi.useRealTimers();
+  }
+
+  await press("d");
+  expect(drop).toHaveBeenCalledWith(1);
 });
 
 test("g then n goes to Next Actions and moves no task", async () => {
