@@ -55,7 +55,7 @@ test("a two-key sequence runs its handler, and not the second key's", () => {
   expect(getByText("none")).toBeTruthy();
 });
 
-test("a sequence ends after 1 second", () => {
+test("a sequence ends after 1.5 seconds, then keys are ignored for 0.25 seconds", () => {
   vi.useFakeTimers();
   try {
     const onGN = vi.fn();
@@ -63,15 +63,41 @@ test("a sequence ends after 1 second", () => {
     const { getByText } = render(<SequenceHarness onGN={onGN} onN={onN} />);
     fireEvent.keyDown(window, { key: "g" });
     act(() => {
-      vi.advanceTimersByTime(1000);
+      vi.advanceTimersByTime(1499);
+    });
+    expect(getByText("g")).toBeTruthy();
+    act(() => {
+      vi.advanceTimersByTime(1);
     });
     expect(getByText("none")).toBeTruthy();
+
+    fireEvent.keyDown(window, { key: "n" });
+    act(() => {
+      vi.advanceTimersByTime(249);
+    });
+    fireEvent.keyDown(window, { key: "n" });
+    expect(onN).not.toHaveBeenCalled();
+
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
     fireEvent.keyDown(window, { key: "n" });
     expect(onN).toHaveBeenCalledTimes(1);
     expect(onGN).not.toHaveBeenCalled();
   } finally {
     vi.useRealTimers();
   }
+});
+
+test("a finished sequence has no cool-off", () => {
+  const onGN = vi.fn();
+  const onN = vi.fn();
+  render(<SequenceHarness onGN={onGN} onN={onN} />);
+  fireEvent.keyDown(window, { key: "g" });
+  fireEvent.keyDown(window, { key: "n" });
+  fireEvent.keyDown(window, { key: "n" });
+  expect(onGN).toHaveBeenCalledTimes(1);
+  expect(onN).toHaveBeenCalledTimes(1);
 });
 
 test("shortcuts do nothing when disabled", () => {
