@@ -178,12 +178,16 @@ func (s State) Equal(o State) bool {
 
 // Revert puts the task back from one State to another, exactly, for undo and
 // redo. It returns ErrChanged if the task's status, list or completed time no
-// longer match from, and ErrInvalidState if to isn't a state a task can be in.
-// Either way the task is unchanged. A task edited since from keeps the time of
+// longer match from, and ErrInvalidState if to isn't a state a task can be in
+// or isn't one a single change could reach from from: an open task moving
+// list, or a status change within one list. Either way the task is unchanged. A task edited since from keeps the time of
 // its edit; otherwise it gets to's updated time.
 func (t *Task) Revert(from, to State) error {
 	if err := to.valid(); err != nil {
 		return err
+	}
+	if from.List != to.List && (from.Status != StatusOpen || to.Status != StatusOpen) {
+		return ErrInvalidState
 	}
 	if t.Status != from.Status || t.List != from.List || !sameTime(t.CompletedAt, from.CompletedAt) {
 		return ErrChanged
@@ -201,15 +205,15 @@ func (t *Task) Revert(from, to State) error {
 	return nil
 }
 
-// valid reports whether a task can be in s: a known status and list, with a
-// completed time if and only if it's done.
+// valid reports whether a task can be in s: a known status and list, an
+// updated time, and a completed time if and only if it's done.
 func (s State) valid() error {
-	if _, err := ParseList(string(s.List)); err != nil {
+	if _, err := ParseList(string(s.List)); err != nil || s.UpdatedAt.IsZero() {
 		return ErrInvalidState
 	}
 	switch s.Status {
 	case StatusDone:
-		if s.CompletedAt == nil {
+		if s.CompletedAt == nil || s.CompletedAt.IsZero() {
 			return ErrInvalidState
 		}
 	case StatusOpen, StatusDropped:

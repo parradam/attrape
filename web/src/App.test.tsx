@@ -245,3 +245,35 @@ test("while the overlay is open, other shortcuts do nothing", async () => {
   expect(window.location.pathname).toBe("/inbox");
   expect(overlay()).not.toBeNull();
 });
+
+test.each([
+  ["/completed", "completed", "done"],
+  ["/dropped", "dropped", "dropped"],
+] as const)(
+  "in %s, undoing a reopen brings back a task that had left the list",
+  async (path, view, status) => {
+    const gone = task(1, `A task in ${view}`, {
+      status,
+      completed_at: status === "done" ? "2026-10-24T10:00:00.000000Z" : null,
+    });
+    let listed = [gone];
+    vi.mocked(tasksApi.view).mockImplementation((v) =>
+      Promise.resolve(v === view ? listed : [task(2, `A task in ${v}`)]),
+    );
+    vi.spyOn(tasksApi, "reopen").mockResolvedValue({ ...gone, status: "open", completed_at: null });
+    vi.spyOn(tasksApi, "revert").mockResolvedValue(gone);
+    await renderAt(path);
+    await selectAndPress(`A task in ${view}`, "o");
+
+    listed = [];
+    await changeView("Inbox");
+    await screen.findByText("A task in inbox");
+    await changeView(view === "completed" ? "Completed" : "Dropped");
+    expect(screen.queryByText(`A task in ${view}`)).toBeNull();
+
+    listed = [gone];
+    await key("u");
+
+    expect(await screen.findByText(`A task in ${view}`)).toBeTruthy();
+  },
+);

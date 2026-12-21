@@ -348,6 +348,9 @@ func TestRevertRefusesInvalidState(t *testing.T) {
 		{"done without a completed time", State{Status: StatusDone, List: ListNext, UpdatedAt: t0}},
 		{"open with a completed time", State{Status: StatusOpen, List: ListNext, CompletedAt: timePtr(t0), UpdatedAt: t0}},
 		{"dropped with a completed time", State{Status: StatusDropped, List: ListNext, CompletedAt: timePtr(t0), UpdatedAt: t0}},
+		{"no updated time", State{Status: StatusOpen, List: ListInbox}},
+		{"zero completed time", State{Status: StatusDone, List: ListNext, CompletedAt: &time.Time{}, UpdatedAt: t0}},
+		{"done in another list", State{Status: StatusDone, List: ListWaiting, CompletedAt: timePtr(t0), UpdatedAt: t0}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

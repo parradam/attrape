@@ -45,6 +45,8 @@ export function ViewPage({
   const toastCount = useRef(0);
   // pending holds tasks with a change in flight; further changes wait.
   const pending = useRef(new Set<number>());
+  // undoing is true while an undo or redo is waiting for the server.
+  const undoing = useRef(false);
 
   useEffect(() => {
     tasksApi.view(view.id).then(setTasks, (err: unknown) => setError(errorMessage(err)));
@@ -115,7 +117,7 @@ export function ViewPage({
   // change sends a change to the server, shows the task it returns, and
   // records it so it can be undone.
   async function change(task: Task, call: (id: number) => Promise<Task>) {
-    if (pending.current.has(task.id)) return;
+    if (pending.current.has(task.id) || undoing.current) return;
     pending.current.add(task.id);
     const before = tasks ?? [];
     try {
@@ -132,9 +134,10 @@ export function ViewPage({
   }
 
   // step undoes or redoes the latest change, in any view. It does nothing
-  // while a change is waiting for the server.
+  // while a change is waiting for the server, and changes wait for it.
   async function step(direction: "undo" | "redo") {
-    if (pending.current.size > 0) return;
+    if (pending.current.size > 0 || undoing.current) return;
+    undoing.current = true;
     const before = tasks ?? [];
     try {
       const result = await (direction === "undo" ? history.undo() : history.redo());
@@ -144,15 +147,24 @@ export function ViewPage({
       showToast(result.message);
     } catch (err) {
       setError(errorMessage(err));
+    } finally {
+      undoing.current = false;
     }
+  }
+
+  // belongsHere reports whether this view would list the task on a reload.
+  function belongsHere(task: Task): boolean {
+    if (view.list) return task.status === "open" && task.list === view.list;
+    return view.id === (task.status === "done" ? "completed" : task.status);
   }
 
   // place shows a task the server returned, given the tasks shown before.
   // When its list no longer matches this view, it leaves, and the selection
-  // moves to the next task down, or the one above if it was the last. When an
-  // open task now belongs here but isn't shown, as after undoing a move, the
-  // view reloads to put it in its place, and it's selected. A status change
-  // leaves the task in place until the next load.
+  // moves to the next task down, or the one above if it was the last. When a
+  // task now belongs here but isn't shown, as after undoing a move, or undoing
+  // a reopen once the task has left Completed, the view reloads to put it in
+  // its place, and it's selected. A status change leaves the task in place
+  // until the next load.
   function place(task: Task, before: Task[]) {
     const shown = before.some((t) => t.id === task.id);
     if (view.list && task.list !== view.list) {
@@ -165,7 +177,7 @@ export function ViewPage({
       setSelectedId((id) => (id === task.id ? (neighbour?.id ?? null) : id));
     } else if (shown) {
       replace(task);
-    } else if (view.list && task.status === "open") {
+    } else if (belongsHere(task)) {
       tasksApi.view(view.id).then(
         (ts) => {
           setTasks(ts);

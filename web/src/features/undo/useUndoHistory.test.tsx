@@ -122,3 +122,21 @@ test("undo and redo do nothing while a revert is waiting for the server", async 
   await act(() => first);
   expect(revert).toHaveBeenCalledTimes(1);
 });
+
+test("a change recorded while an undo is waiting is kept, and clears redo", async () => {
+  const h = setup();
+  h.current.record(a0, a1);
+  let finish: (t: Task) => void = () => undefined;
+  revert.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+
+  let first: Promise<unknown> = Promise.resolve();
+  act(() => {
+    first = h.current.undo();
+  });
+  h.current.record(b0, b1);
+  finish(a0);
+  await act(() => first);
+
+  await act(() => h.current.undo());
+  expect(revert).toHaveBeenLastCalledWith(2, stateOf(b1), stateOf(b0));
+});
