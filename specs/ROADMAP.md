@@ -8,7 +8,7 @@ Specs are numbered in build order. "Not in this spec" lists in specs point here 
 | 001b | Clarify and engage: six views, moving, completing and dropping | Done |
 | 001c | Navigation and Undo: `g` go-to keys, the `?` shortcut overlay, Undo and Redo on `u` and `r` | Done |
 | 001d | Dates: Today, Upcoming, `TZ`, date headings in Completed and Dropped | Next |
-| 001e | Projects and areas | Planned |
+| 001e | Projects and areas, with Next Actions grouped by project and tasks without a project at the top | Planned |
 | 001f | Tags and contexts | Planned |
 | 001g | Weekly review | Planned |
 
