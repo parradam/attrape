@@ -110,3 +110,25 @@ Choices that would be expensive to reverse. Never rewrite an entry; add a new on
 **Decision:** `useUndoHistory` in `features/undo` keeps the undo and redo steps in memory. `App` owns it, so it lasts across view changes but not a reload. Each step holds the task's id, its before and after states, and the toast wording.
 **Why:** The spec wants history gone after a reload, and a single user doesn't need it shared between devices.
 **Revisit if:** history should survive a reload or follow you between devices.
+
+## 2026-12-24: Do and Due dates are plain days
+**Decision:** `do_at` and `due_at` hold a day as `YYYY-MM-DD` text, with no time or timezone. In Go they're `domain.Date`, which compares and sorts as text. Completed, dropped, created and updated times are still UTC timestamps, as in "How dates and times work".
+**Why:** "Do this on Friday" means the same day whatever the timezone. Storing it as a timestamp would shift dates when `TZ` or the clocks change.
+**Revisit if:** tasks ever need a time of day.
+
+## 2026-12-24: The `TZ` setting decides what today is
+**Decision:** Completes "How dates and times work" and "The timezone setting moves to 001d". The server reads `TZ` (an IANA name such as `Europe/London`) at startup. Unset means UTC, and an unknown name stops the server. Go's timezone data is embedded with `time/tzdata`. The browser's timezone is never used: the server sends today's date with each view, and the UI formats days as plain text.
+**Why:** One user in one place, so one setting. Go silently falls back to UTC for a bad `TZ`, which would put tasks on the wrong day with no sign of why. The distroless image can't be relied on for timezone data.
+
+## 2026-12-24: What a task's dates mean is worked out in the domain
+**Decision:** Supersedes "Task list filters and ordering live in SQL" for Today and Upcoming only. The store returns the open tasks that have a date, and `domain.Today` and `domain.Upcoming` pick and sort them. `(Task).DatesOn` works out whether a Do date has arrived, the days until Due, whether the warning is on, and which views the task is in. The API sends these with every task as `dates`, and the UI only words them. The warning starts `DueWarningDays` (3) before the Due date.
+**Why:** The UI needs the same answers as the filters, to know whether a changed task still belongs in the view. In SQL the rules would exist twice. Few tasks have dates, so loading them all is cheap.
+
+## 2026-12-24: A list shows arrived tasks first and future ones last
+**Decision:** Supersedes the ordering in "Task list filters and ordering live in SQL" for Inbox, Next Actions, Waiting and Someday. Tasks whose Do date has arrived come first, then those with no Do date, then those with a future one, soonest first. Ties are oldest first.
+**Why:** Tasks with a future Do date stay in their list, but putting them above tasks that can be done now would get in the way.
+**Revisit when:** Next Actions is grouped by project, in 001e.
+
+## 2026-12-24: Dropped tasks record when they were dropped
+**Decision:** Supersedes the ordering of Dropped in "Completed and Dropped show the newest first". Tasks have a `dropped_at`, set and cleared like `completed_at`, and Dropped is ordered by it. It's part of the state that undo and redo restore, extending "Undo and redo use one exact revert, checked by the server". Tasks dropped before this got their `updated_at`.
+**Why:** Dropped now has day headings, and ordering by `updated_at` would put an old task under "Today" after an edit.
