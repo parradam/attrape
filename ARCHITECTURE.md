@@ -102,6 +102,7 @@ Timestamps are UTC text at fixed width. `do_at` and `due_at` are plain days (`YY
 ## Running
 
 - `just dev`: Vite on :5173, proxying `/api` to Go on :8080. The database is `./data/attrape.db`.
+- `just lan`: the same, but other devices on the local network can use it, at the Network address Vite prints. There's no login, so only use it on a network you trust.
 - `just test`: Go tests, then Vitest.
 - `just lint`: golangci-lint for Go, then `tsc`, ESLint (including Tailwind class checks) and Prettier for `web/`.
 - `just fmt`: applies golangci-lint's formatters, ESLint fixes and Prettier.
