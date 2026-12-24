@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { errorMessage } from "../../api/client";
 import { tasksApi, type Task, type TaskChanges, type ViewData } from "../../api/tasks";
 import { useShortcuts } from "../../hooks/useShortcuts";
 import { AddButton } from "../../components/AddButton";
 import { Toast } from "../../components/Toast";
 import { QuickCapture } from "../tasks/QuickCapture";
+import { dayHeading } from "../tasks/dates";
 import { TaskRow } from "../tasks/TaskRow";
 import type { UndoHistory } from "../undo/useUndoHistory";
 import { ViewMenu } from "./ViewMenu";
@@ -20,7 +21,7 @@ type Props = {
   onShowShortcuts?: () => void;
 };
 
-// ViewPage lists the tasks in one view. A task completed, dropped, reopened
+// ViewPage lists the tasks in one view, under day headings in Upcoming. A task completed, dropped, reopened
 // or restored here stays in place, styled, until the next load, when the
 // server shows it in its new view. A moved task leaves the view straight away.
 //
@@ -37,6 +38,9 @@ export function ViewPage({
   const [tasks, setTasks] = useState<Task[] | null>(null);
   // today is the day the tasks were loaded for.
   const [today, setToday] = useState("");
+  // days is the day each task was under when the view loaded, for the views
+  // with day headings. A status change doesn't move a task until the next load.
+  const [days, setDays] = useState(new Map<number, string>());
   const [error, setError] = useState("");
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [editingId, setEditingId] = useState<number | null>(null);
@@ -50,17 +54,28 @@ export function ViewPage({
   // undoing is true while an undo or redo is waiting for the server.
   const undoing = useRef(false);
 
-  function show(data: ViewData) {
-    setTasks(data.tasks);
-    setToday(data.today);
-  }
+  const show = useCallback(
+    (data: ViewData) => {
+      setTasks(data.tasks);
+      setToday(data.today);
+      setDays(
+        new Map(
+          data.tasks.flatMap((t) => {
+            const day = dayIn(view, t);
+            return day ? [[t.id, day]] : [];
+          }),
+        ),
+      );
+    },
+    [view],
+  );
 
   useEffect(() => {
     tasksApi.view(view.id).then(
       (data) => show(data),
       (err: unknown) => setError(errorMessage(err)),
     );
-  }, [view.id]);
+  }, [view.id, show]);
 
   // Move the selection by step, starting from the top if nothing is selected.
   function move(step: number) {
@@ -165,11 +180,21 @@ export function ViewPage({
   // belongsHere reports whether this view would list the task on a reload.
   function belongsHere(task: Task): boolean {
     if (view.list) return task.status === "open" && task.list === view.list;
+    if (view.id === "today") return task.dates.in_today;
+    if (view.id === "upcoming") return task.dates.upcoming_on !== null;
     return view.id === (task.status === "done" ? "completed" : task.status);
   }
 
+  // leaves reports whether a task the server returned should go straight away:
+  // from a list, when it's in another one; from Today or Upcoming, when it's
+  // still open but no longer belongs, as after moving it to Someday.
+  function leaves(task: Task): boolean {
+    if (view.list) return task.list !== view.list;
+    return !view.closed && task.status === "open" && !belongsHere(task);
+  }
+
   // place shows a task the server returned, given the tasks shown before.
-  // When its list no longer matches this view, it leaves, and the selection
+  // When it no longer belongs in this view, it leaves, and the selection
   // moves to the next task down, or the one above if it was the last. When a
   // task now belongs here but isn't shown, as after undoing a move, or undoing
   // a reopen once the task has left Completed, the view reloads to put it in
@@ -177,7 +202,7 @@ export function ViewPage({
   // until the next load.
   function place(task: Task, before: Task[]) {
     const shown = before.some((t) => t.id === task.id);
-    if (view.list && task.list !== view.list) {
+    if (leaves(task)) {
       if (!shown) return;
       const i = before.findIndex((t) => t.id === task.id);
       const rest = before.filter((t) => t.id !== task.id);
@@ -202,6 +227,16 @@ export function ViewPage({
     replace(await tasksApi.edit(task.id, changes));
   }
 
+  // groups splits the tasks by day heading. A view without them is one group.
+  const groups: { day?: string; tasks: Task[] }[] = [];
+  for (const task of tasks ?? []) {
+    const day = days.get(task.id);
+    const last = groups.at(-1);
+    if (last && last.day === day) last.tasks.push(task);
+    else groups.push({ day, tasks: [task] });
+  }
+  if (groups.length === 0) groups.push({ tasks: [] });
+
   return (
     // Clicking anywhere outside a task clears the selection.
     <div
@@ -224,27 +259,40 @@ export function ViewPage({
           <p className="px-3 pt-16 text-center text-muted">{view.emptyText}</p>
         )}
 
-        <ul aria-label={view.title}>
-          {tasks?.map((task) => (
-            <TaskRow
-              key={task.id}
-              task={task}
-              today={today}
-              selected={selectedId === task.id}
-              editing={editingId === task.id}
-              listLabel={view.list ? undefined : viewById[task.list].title}
-              onSelect={() => setSelectedId(task.id)}
-              onToggle={() => toggle(task)}
-              lists={lists}
-              onMove={(list) => void change(task, (id) => tasksApi.move(id, list))}
-              onDrop={() => void change(task, tasksApi.drop)}
-              onReopen={() => void change(task, tasksApi.reopen)}
-              onOpen={() => setEditingId(task.id)}
-              onSave={(changes) => save(task, changes)}
-              onClose={() => setEditingId(null)}
-            />
-          ))}
-        </ul>
+        {groups.map(({ day, tasks }) => {
+          const heading = day && dayHeading(day, today);
+          return (
+            <section key={day ?? ""} className="mb-5">
+              {heading && (
+                <h2 className="mb-1 border-b border-line px-3 pb-1 text-sm font-semibold">
+                  {heading}
+                </h2>
+              )}
+              <ul aria-label={heading ?? view.title}>
+                {tasks.map((task) => (
+                  <TaskRow
+                    key={task.id}
+                    task={task}
+                    today={today}
+                    hideDo={view.id === "today"}
+                    selected={selectedId === task.id}
+                    editing={editingId === task.id}
+                    listLabel={view.list ? undefined : viewById[task.list].title}
+                    onSelect={() => setSelectedId(task.id)}
+                    onToggle={() => toggle(task)}
+                    lists={lists}
+                    onMove={(list) => void change(task, (id) => tasksApi.move(id, list))}
+                    onDrop={() => void change(task, tasksApi.drop)}
+                    onReopen={() => void change(task, tasksApi.reopen)}
+                    onOpen={() => setEditingId(task.id)}
+                    onSave={(changes) => save(task, changes)}
+                    onClose={() => setEditingId(null)}
+                  />
+                ))}
+              </ul>
+            </section>
+          );
+        })}
 
         <AddButton onClick={() => setCapturing(true)} />
 
@@ -283,4 +331,10 @@ export function ViewPage({
       </main>
     </div>
   );
+}
+
+// dayIn returns the day a task goes under in a view with day headings, or null
+// if the view has none.
+function dayIn(view: View, task: Task): string | null {
+  return view.id === "upcoming" ? task.dates.upcoming_on : null;
 }

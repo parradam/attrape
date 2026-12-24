@@ -6,6 +6,8 @@ import {
   InboxIcon,
   NextIcon,
   SomedayIcon,
+  TodayIcon,
+  UpcomingIcon,
   WaitingIcon,
 } from "../../components/icons";
 
@@ -13,12 +15,15 @@ export type View = {
   id: ViewName;
   title: string;
   path: string;
-  // key acts on the selected task: it moves an open task to the view's list,
-  // or completes or drops it. In 001c, g plus the same key goes to the view.
+  // g plus key goes to the view. For Completed, Dropped and the views with a
+  // list, key alone also acts on the selected task: it completes or drops it, or
+  // moves it to the list.
   key: string;
   icon: ComponentType<{ className?: string }>;
-  // list is set for the four views of open tasks.
+  // list is set for a view of one list's open tasks.
   list?: List;
+  // closed is true for the views of tasks that are done with.
+  closed?: boolean;
   emptyText: string;
 };
 
@@ -32,6 +37,22 @@ export const views: View[] = [
     icon: InboxIcon,
     list: "inbox",
     emptyText: "Nothing in your Inbox.",
+  },
+  {
+    id: "today",
+    title: "Today",
+    path: "/today",
+    key: "t",
+    icon: TodayIcon,
+    emptyText: "Nothing for today.",
+  },
+  {
+    id: "upcoming",
+    title: "Upcoming",
+    path: "/upcoming",
+    key: "u",
+    icon: UpcomingIcon,
+    emptyText: "Nothing coming up.",
   },
   {
     id: "next",
@@ -66,6 +87,7 @@ export const views: View[] = [
     path: "/completed",
     key: "c",
     icon: CompletedIcon,
+    closed: true,
     emptyText: "Nothing completed yet.",
   },
   {
@@ -74,6 +96,7 @@ export const views: View[] = [
     path: "/dropped",
     key: "d",
     icon: DroppedIcon,
+    closed: true,
     emptyText: "Nothing dropped.",
   },
 ];

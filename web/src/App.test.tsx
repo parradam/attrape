@@ -28,6 +28,8 @@ function heading() {
 
 const views = [
   ["/inbox", "inbox", "Inbox"],
+  ["/today", "today", "Today"],
+  ["/upcoming", "upcoming", "Upcoming"],
   ["/next", "next", "Next Actions"],
   ["/waiting", "waiting", "Waiting"],
   ["/someday", "someday", "Someday"],
@@ -43,7 +45,7 @@ test.each(views)("%s shows the %s view", async (path, view, title) => {
   expect(screen.getByText(`A task in ${view}`)).toBeTruthy();
 });
 
-test.each(["/", "/today", "/inbox/extra"])("%s goes to the Inbox", async (path) => {
+test.each(["/", "/tomorrow", "/inbox/extra"])("%s goes to the Inbox", async (path) => {
   const before = window.history.length;
   await renderAt(path);
   expect(window.location.pathname).toBe("/inbox");
@@ -110,6 +112,16 @@ test("the mobile menu reaches every view", async () => {
   });
   expect(window.location.pathname).toBe("/dropped");
   expect(screen.queryByRole("navigation", { name: "Choose a view" })).toBeNull();
+});
+
+test("the sidebar and the mobile menu have one gap, before Completed", async () => {
+  await renderAt("/inbox");
+  fireEvent.click(screen.getByRole("button", { name: "Inbox, choose a view" }));
+  for (const name of ["Views", "Choose a view"]) {
+    const items = within(screen.getByRole("navigation", { name })).getAllByRole("listitem");
+    const spaced = items.filter((li) => li.className.includes("mt-4"));
+    expect(spaced.map((li) => li.textContent)).toEqual(["Completed"]);
+  }
 });
 
 test("Escape closes the mobile menu", async () => {
@@ -182,9 +194,16 @@ test("history is gone after a reload", async () => {
 
 test.each(views)("g then the view's key goes to %s", async (path, view) => {
   await renderAt(path === "/inbox" ? "/dropped" : "/inbox");
-  const key = { inbox: "i", next: "n", waiting: "w", someday: "s", completed: "c", dropped: "d" }[
-    view
-  ];
+  const key = {
+    inbox: "i",
+    today: "t",
+    upcoming: "u",
+    next: "n",
+    waiting: "w",
+    someday: "s",
+    completed: "c",
+    dropped: "d",
+  }[view];
 
   await act(async () => {
     fireEvent.keyDown(window, { key: "g" });
@@ -277,3 +296,28 @@ test.each([
     expect(await screen.findByText(`A task in ${view}`)).toBeTruthy();
   },
 );
+
+test("undoing a change to a task that isn't in Today leaves Today as it is", async () => {
+  const inInbox = task(1, "No dates");
+  const inWaiting = task(1, "No dates", { list: "waiting" });
+  vi.mocked(tasksApi.view).mockImplementation((v) =>
+    Promise.resolve(viewData(v === "inbox" ? [inInbox] : [task(2, `A task in ${v}`)])),
+  );
+  vi.spyOn(tasksApi, "move").mockResolvedValue(inWaiting);
+  const revert = vi.spyOn(tasksApi, "revert").mockResolvedValue(inInbox);
+  window.history.replaceState(null, "", "/inbox");
+  render(<App />);
+  await selectAndPress("No dates", "w");
+  await changeView("Today");
+  await screen.findByText("A task in today");
+  const loads = vi.mocked(tasksApi.view).mock.calls.length;
+
+  await act(async () => {
+    fireEvent.keyDown(window, { key: "u" });
+  });
+
+  expect(revert).toHaveBeenCalledTimes(1);
+  expect(vi.mocked(tasksApi.view).mock.calls.length).toBe(loads);
+  expect(screen.getByText("A task in today")).toBeTruthy();
+  expect(screen.queryByText("No dates")).toBeNull();
+});

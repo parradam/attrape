@@ -48,6 +48,8 @@ test("lists Inbox tasks in order", async () => {
 
 test.each([
   ["inbox", "Nothing in your Inbox."],
+  ["today", "Nothing for today."],
+  ["upcoming", "Nothing coming up."],
   ["next", "Nothing in Next Actions."],
   ["waiting", "Nothing in Waiting."],
   ["someday", "Nothing in Someday."],

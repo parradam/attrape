@@ -6,6 +6,8 @@ type Props = {
   task: Task;
   // today is the day the view is for.
   today: string;
+  // hideDo leaves out the Do date, where the view already implies it.
+  hideDo?: boolean;
 };
 
 const dueColours = {
@@ -17,8 +19,8 @@ const dueColours = {
 
 // DateNotes is the small line under a task's title: its Do date, then its Due
 // date with a flag. It's empty for a task with no dates.
-export function DateNotes({ task, today }: Props) {
-  const doDate = doNote(task, today);
+export function DateNotes({ task, today, hideDo }: Props) {
+  const doDate = hideDo ? null : doNote(task, today);
   const due = dueNote(task, today);
   if (!doDate && !due) return null;
 

@@ -34,7 +34,7 @@ export function ViewLink({ view, current, onNavigate }: Props) {
 }
 
 // ViewLinks lists every view, with Completed and Dropped set apart from the
-// four lists.
+// views of open tasks.
 export function ViewLinks({
   views,
   current,
@@ -47,7 +47,7 @@ export function ViewLinks({
   return (
     <ul className="flex flex-col gap-0.5">
       {views.map((view, i) => (
-        <li key={view.id} className={!view.list && views[i - 1]?.list ? "mt-4" : ""}>
+        <li key={view.id} className={view.closed && !views[i - 1]?.closed ? "mt-4" : ""}>
           <ViewLink view={view} current={view.id === current.id} onNavigate={onNavigate} />
         </li>
       ))}
