@@ -21,6 +21,7 @@
 
 ## Commands
 - `just dev`: run locally
+- `just lan`: run locally, open to other devices on the network
 - `just test`: run all tests
 - `just build`: production build
 - `just lint`: check formatting, lint rules and types (Go, TypeScript, Tailwind, CSS, JSON)

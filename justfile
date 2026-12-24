@@ -2,6 +2,12 @@
 dev: deps
     trap 'kill 0' EXIT; (cd web && npm run dev) & go run ./cmd/server
 
+# Open the Network address Vite prints on another device. There's no login, so
+# only use this on a network you trust.
+# Like dev, but available to other devices on the local network
+lan: deps
+    trap 'kill 0' EXIT; (cd web && npm run dev -- --host) & go run ./cmd/server
+
 # Run all tests
 test: deps
     go test ./...
