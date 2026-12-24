@@ -6,6 +6,10 @@ services:
     # localhost; set BIND_ADDR to the VPN interface's address on the VPS.
     ports:
       - "${BIND_ADDR:-127.0.0.1}:8080:8080"
+    # TZ decides when a day starts and ends, such as Europe/London. The default
+    # is UTC.
+    environment:
+      TZ: ${TZ:-}
     volumes:
       - data:/data
 

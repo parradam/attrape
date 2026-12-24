@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { ApiError } from "../../api/client";
 import { tasksApi, type Task, type TaskState } from "../../api/tasks";
-import { task } from "../../test/task";
+import { task, viewData } from "../../test/task";
 import { useUndoHistory } from "../undo/useUndoHistory";
 import { viewById, views, type View } from "./views";
 import { ViewPage as Page } from "./ViewPage";
@@ -19,7 +19,9 @@ afterEach(() => {
 });
 
 beforeEach(() => {
-  vi.spyOn(tasksApi, "view").mockResolvedValue([task(1, "Buy milk"), task(2, "Call the bank")]);
+  vi.spyOn(tasksApi, "view").mockResolvedValue(
+    viewData([task(1, "Buy milk"), task(2, "Call the bank")]),
+  );
 });
 
 async function renderInbox() {
@@ -52,7 +54,7 @@ test.each([
   ["completed", "Nothing completed yet."],
   ["dropped", "Nothing dropped."],
 ] as const)("%s has an empty state", async (id, text) => {
-  vi.mocked(tasksApi.view).mockResolvedValue([]);
+  vi.mocked(tasksApi.view).mockResolvedValue(viewData([]));
   render(<ViewPage view={viewById[id]} onNavigate={() => undefined} />);
   expect(await screen.findByText(text)).toBeTruthy();
   expect(tasksApi.view).toHaveBeenCalledWith(id);
@@ -336,10 +338,9 @@ test.each([
   ["w", "waiting"],
   ["s", "someday"],
 ] as const)("%s moves the selected task to %s, and it leaves the view", async (key, list) => {
-  vi.mocked(tasksApi.view).mockResolvedValue([
-    task(1, "Buy milk", { list: "next" }),
-    task(2, "Call the bank", { list: "next" }),
-  ]);
+  vi.mocked(tasksApi.view).mockResolvedValue(
+    viewData([task(1, "Buy milk", { list: "next" }), task(2, "Call the bank", { list: "next" })]),
+  );
   vi.spyOn(tasksApi, "move").mockImplementation((id, to) =>
     Promise.resolve(task(id, "Buy milk", { list: to })),
   );
@@ -370,7 +371,7 @@ test("after moving the last task, the one above is selected", async () => {
 });
 
 test("after moving the only task, nothing is selected", async () => {
-  vi.mocked(tasksApi.view).mockResolvedValue([task(1, "Buy milk")]);
+  vi.mocked(tasksApi.view).mockResolvedValue(viewData([task(1, "Buy milk")]));
   vi.spyOn(tasksApi, "move").mockResolvedValue(task(1, "Buy milk", { list: "waiting" }));
   await renderInbox();
   await select("Buy milk");
@@ -397,9 +398,9 @@ test("d drops the selected task, which stays muted without a strikethrough", asy
 });
 
 test("o restores the selected dropped task, which stays in place", async () => {
-  vi.mocked(tasksApi.view).mockResolvedValue([
-    task(1, "Buy milk", { status: "dropped", list: "waiting" }),
-  ]);
+  vi.mocked(tasksApi.view).mockResolvedValue(
+    viewData([task(1, "Buy milk", { status: "dropped", list: "waiting" })]),
+  );
   vi.spyOn(tasksApi, "reopen").mockResolvedValue(task(1, "Buy milk", { list: "waiting" }));
   render(<ViewPage view={viewById.dropped} onNavigate={() => undefined} />);
   await select("Buy milk");
@@ -414,7 +415,7 @@ test("o restores the selected dropped task, which stays in place", async () => {
 test("a key the server ignores leaves the task as it was", async () => {
   // c on a dropped task: the server returns it unchanged.
   const dropped = task(1, "Buy milk", { status: "dropped" });
-  vi.mocked(tasksApi.view).mockResolvedValue([dropped]);
+  vi.mocked(tasksApi.view).mockResolvedValue(viewData([dropped]));
   vi.spyOn(tasksApi, "complete").mockResolvedValue(dropped);
   render(<ViewPage view={viewById.dropped} onNavigate={() => undefined} />);
   await select("Buy milk");
@@ -459,10 +460,12 @@ test.each([
   ["completed", "done"],
   ["dropped", "dropped"],
 ] as const)("%s shows each task's list", async (id, status) => {
-  vi.mocked(tasksApi.view).mockResolvedValue([
-    task(1, "Buy milk", { status, list: "waiting" }),
-    task(2, "Call the bank", { status, list: "inbox" }),
-  ]);
+  vi.mocked(tasksApi.view).mockResolvedValue(
+    viewData([
+      task(1, "Buy milk", { status, list: "waiting" }),
+      task(2, "Call the bank", { status, list: "inbox" }),
+    ]),
+  );
   render(<ViewPage view={viewById[id]} onNavigate={() => undefined} />);
   await screen.findByText("Buy milk");
 
@@ -479,7 +482,7 @@ test.each([
   ["completed", "done", "Reopen"],
   ["dropped", "dropped", "Restore"],
 ] as const)("in %s, the checkbox and a swipe both reopen", async (id, status, verb) => {
-  vi.mocked(tasksApi.view).mockResolvedValue([task(1, "Buy milk", { status })]);
+  vi.mocked(tasksApi.view).mockResolvedValue(viewData([task(1, "Buy milk", { status })]));
   vi.spyOn(tasksApi, "reopen").mockResolvedValue(task(1, "Buy milk"));
   vi.spyOn(tasksApi, "complete");
   render(<ViewPage view={viewById[id]} onNavigate={() => undefined} />);
@@ -491,7 +494,7 @@ test.each([
   expect(tasksApi.reopen).toHaveBeenCalledTimes(1);
 
   vi.mocked(tasksApi.reopen).mockClear();
-  vi.mocked(tasksApi.view).mockResolvedValue([task(1, "Buy milk", { status })]);
+  vi.mocked(tasksApi.view).mockResolvedValue(viewData([task(1, "Buy milk", { status })]));
   cleanup();
   render(<ViewPage view={viewById[id]} onNavigate={() => undefined} />);
   await screen.findByText("Buy milk");
@@ -593,7 +596,9 @@ test.each([
   ["completed", "done", "Reopen"],
   ["dropped", "dropped", "Restore"],
 ] as const)("in %s, a %s task's card has only a %s button", async (id, status, verb) => {
-  vi.mocked(tasksApi.view).mockResolvedValue([task(1, "Buy milk", { status, list: "waiting" })]);
+  vi.mocked(tasksApi.view).mockResolvedValue(
+    viewData([task(1, "Buy milk", { status, list: "waiting" })]),
+  );
   vi.spyOn(tasksApi, "reopen").mockResolvedValue(task(1, "Buy milk", { list: "waiting" }));
   render(<ViewPage view={viewById[id]} onNavigate={() => undefined} />);
   const card = await openEditor("Buy milk");
@@ -620,7 +625,7 @@ async function capture(title: string) {
 test("quick capture from another view adds to the Inbox and says so", async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   try {
-    vi.mocked(tasksApi.view).mockResolvedValue([task(1, "Buy milk", { list: "next" })]);
+    vi.mocked(tasksApi.view).mockResolvedValue(viewData([task(1, "Buy milk", { list: "next" })]));
     vi.spyOn(tasksApi, "create").mockResolvedValue(task(3, "Book dentist"));
     render(<ViewPage view={viewById.next} onNavigate={() => undefined} />);
     await screen.findByText("Buy milk");
@@ -747,7 +752,7 @@ test.each([
   ["completed", doneTask(1), "Reopened"],
   ["dropped", droppedTask(1), "Restored"],
 ] as const)("in %s, o shows a toast with Undo", async (id, start, message) => {
-  vi.mocked(tasksApi.view).mockResolvedValue([start]);
+  vi.mocked(tasksApi.view).mockResolvedValue(viewData([start]));
   vi.spyOn(tasksApi, "reopen").mockResolvedValue(task(1, "Buy milk"));
   render(<ViewPage view={viewById[id]} onNavigate={() => undefined} />);
   await select("Buy milk");
@@ -757,7 +762,7 @@ test.each([
 });
 
 test("a key that changes nothing shows no toast and leaves nothing to undo", async () => {
-  vi.mocked(tasksApi.view).mockResolvedValue([doneTask(1)]);
+  vi.mocked(tasksApi.view).mockResolvedValue(viewData([doneTask(1)]));
   vi.spyOn(tasksApi, "complete").mockResolvedValue(doneTask(1));
   const revert = mockRevert();
   render(<ViewPage view={viewById.completed} onNavigate={() => undefined} />);
@@ -826,7 +831,7 @@ test.each([
 ] as const)(
   "in %s, undoing o leaves the task in place as it was",
   async (id, start, verb, style) => {
-    vi.mocked(tasksApi.view).mockResolvedValue([start]);
+    vi.mocked(tasksApi.view).mockResolvedValue(viewData([start]));
     vi.spyOn(tasksApi, "reopen").mockResolvedValue(task(1, "Buy milk"));
     mockRevert();
     render(<ViewPage view={viewById[id]} onNavigate={() => undefined} />);

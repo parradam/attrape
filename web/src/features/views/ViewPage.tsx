@@ -49,7 +49,10 @@ export function ViewPage({
   const undoing = useRef(false);
 
   useEffect(() => {
-    tasksApi.view(view.id).then(setTasks, (err: unknown) => setError(errorMessage(err)));
+    tasksApi.view(view.id).then(
+      (data) => setTasks(data.tasks),
+      (err: unknown) => setError(errorMessage(err)),
+    );
   }, [view.id]);
 
   // Move the selection by step, starting from the top if nothing is selected.
@@ -179,8 +182,8 @@ export function ViewPage({
       replace(task);
     } else if (belongsHere(task)) {
       tasksApi.view(view.id).then(
-        (ts) => {
-          setTasks(ts);
+        (data) => {
+          setTasks(data.tasks);
           setSelectedId(task.id);
         },
         (err: unknown) => setError(errorMessage(err)),

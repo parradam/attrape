@@ -10,12 +10,19 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/parradam/attrape/internal/domain"
 	"github.com/parradam/attrape/internal/store"
 )
 
 func newTestHandler(t *testing.T) http.Handler {
+	t.Helper()
+	return newTestHandlerAt(t, time.UTC, time.Now)
+}
+
+// newTestHandlerAt sets the server's timezone and clock.
+func newTestHandlerAt(t *testing.T, loc *time.Location, now func() time.Time) http.Handler {
 	t.Helper()
 	st, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
@@ -26,7 +33,7 @@ func newTestHandler(t *testing.T) http.Handler {
 			t.Error(err)
 		}
 	})
-	return New(st, fstest.MapFS{"index.html": {Data: []byte("<html>app</html>")}})
+	return New(st, fstest.MapFS{"index.html": {Data: []byte("<html>app</html>")}}, loc, now)
 }
 
 func do(t *testing.T, h http.Handler, method, path, body string) *httptest.ResponseRecorder {
@@ -87,7 +94,9 @@ func TestStatusCodes(t *testing.T) {
 		{"someday view", http.MethodGet, "/api/views/someday", "", http.StatusOK},
 		{"completed view", http.MethodGet, "/api/views/completed", "", http.StatusOK},
 		{"dropped view", http.MethodGet, "/api/views/dropped", "", http.StatusOK},
-		{"unknown view", http.MethodGet, "/api/views/today", "", http.StatusNotFound},
+		{"today view", http.MethodGet, "/api/views/today", "", http.StatusOK},
+		{"upcoming view", http.MethodGet, "/api/views/upcoming", "", http.StatusOK},
+		{"unknown view", http.MethodGet, "/api/views/tomorrow", "", http.StatusNotFound},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -136,27 +145,45 @@ func TestInboxFlow(t *testing.T) {
 	}
 }
 
-func viewTitles(t *testing.T, h http.Handler, view string) []string {
+// viewBody and datedTask are the JSON the API sends.
+type viewBody struct {
+	Today domain.Date `json:"today"`
+	Tasks []datedTask `json:"tasks"`
+}
+
+type datedTask struct {
+	domain.Task
+	Dates domain.Dates `json:"dates"`
+}
+
+func getView(t *testing.T, h http.Handler, view string) viewBody {
 	t.Helper()
 	rec := do(t, h, http.MethodGet, "/api/views/"+view, "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("view %s: status = %d", view, rec.Code)
 	}
-	var tasks []domain.Task
-	if err := json.NewDecoder(rec.Body).Decode(&tasks); err != nil {
-		t.Fatal(err)
+	var body viewBody
+	if err := json.NewDecoder(rec.Body).Decode(&body); err != nil {
+		t.Fatalf("view %s: %v", view, err)
 	}
+	return body
+}
+
+func viewTitles(t *testing.T, h http.Handler, view string) []string {
+	t.Helper()
 	titles := []string{}
-	for _, task := range tasks {
+	for _, task := range getView(t, h, view).Tasks {
 		titles = append(titles, task.Title)
 	}
 	return titles
 }
 
 func TestEmptyViewIsAnArray(t *testing.T) {
-	rec := do(t, newTestHandler(t), http.MethodGet, "/api/views/dropped", "")
-	if body := strings.TrimSpace(rec.Body.String()); body != "[]" {
-		t.Errorf("body = %s, want []", body)
+	for _, view := range []string{"dropped", "today", "upcoming"} {
+		rec := do(t, newTestHandler(t), http.MethodGet, "/api/views/"+view, "")
+		if body := rec.Body.String(); !strings.Contains(body, `"tasks":[]`) {
+			t.Errorf("%s: body = %s, want tasks to be []", view, body)
+		}
 	}
 }
 
@@ -322,5 +349,150 @@ func TestRevertStatusCodes(t *testing.T) {
 	}
 	if rec := do(t, h, http.MethodPost, "/api/tasks/1/revert", `{`); rec.Code != http.StatusBadRequest {
 		t.Errorf("bad JSON: status = %d, want 400", rec.Code)
+	}
+}
+
+// clock is a time the tests can change.
+type clock struct{ t time.Time }
+
+func (c *clock) now() time.Time { return c.t }
+
+// at sets the clock to a time on a day.
+func (c *clock) at(day domain.Date, hour int) {
+	c.t, _ = time.Parse(time.DateOnly, string(day))
+	c.t = c.t.Add(time.Duration(hour) * time.Hour)
+}
+
+func dateString(d *domain.Date) string {
+	if d == nil {
+		return ""
+	}
+	return string(*d)
+}
+
+func TestEditDates(t *testing.T) {
+	h := newTestHandler(t)
+	do(t, h, http.MethodPost, "/api/tasks", `{"title":"Book MOT"}`)
+	steps := []struct {
+		name, body string
+		code       int
+		do, due    string
+	}{
+		{"set both", `{"do_at":"2027-03-05","due_at":"2027-03-09"}`, http.StatusOK, "2027-03-05", "2027-03-09"},
+		{"title only keeps both", `{"title":"Book the MOT"}`, http.StatusOK, "2027-03-05", "2027-03-09"},
+		{"clear Do keeps Due", `{"do_at":null}`, http.StatusOK, "", "2027-03-09"},
+		{"invalid date changes nothing", `{"title":"Wrong","due_at":"2027-02-30"}`, http.StatusBadRequest, "", "2027-03-09"},
+		{"clear Due", `{"due_at":null}`, http.StatusOK, "", ""},
+	}
+	for _, s := range steps {
+		rec := do(t, h, http.MethodPatch, "/api/tasks/1", s.body)
+		if rec.Code != s.code {
+			t.Fatalf("%s: status = %d, want %d (body %s)", s.name, rec.Code, s.code, rec.Body.String())
+		}
+		if s.code == http.StatusBadRequest && !strings.Contains(rec.Body.String(), domain.ErrInvalidDate.Error()) {
+			t.Errorf("%s: body = %s, want it to explain the date", s.name, rec.Body.String())
+		}
+		got := getView(t, h, "inbox").Tasks[0]
+		if dateString(got.DoAt) != s.do || dateString(got.DueAt) != s.due || got.Title == "Wrong" {
+			t.Errorf("%s: title %q, dates = %q, %q, want %q, %q", s.name, got.Title,
+				dateString(got.DoAt), dateString(got.DueAt), s.do, s.due)
+		}
+	}
+}
+
+func TestTodayAndUpcomingViews(t *testing.T) {
+	c := &clock{}
+	c.at("2027-03-01", 9)
+	h := newTestHandlerAt(t, time.UTC, c.now)
+	do(t, h, http.MethodPost, "/api/tasks", `{"title":"Renew passport"}`)
+	do(t, h, http.MethodPost, "/api/tasks/1/move", `{"list":"next"}`)
+
+	var edited datedTask
+	rec := do(t, h, http.MethodPatch, "/api/tasks/1", `{"due_at":"2027-03-03"}`)
+	if err := json.NewDecoder(rec.Body).Decode(&edited); err != nil {
+		t.Fatal(err)
+	}
+	if d := edited.Dates; !d.DueWarning || !d.InToday || d.DueInDays == nil || *d.DueInDays != 2 ||
+		dateString(d.UpcomingOn) != "2027-03-03" {
+		t.Errorf("edited dates = %+v", d)
+	}
+
+	inViews := func(step string, want ...string) {
+		t.Helper()
+		got := []string{}
+		for _, v := range []string{"inbox", "today", "upcoming", "next", "waiting", "someday"} {
+			if len(viewTitles(t, h, v)) > 0 {
+				got = append(got, v)
+			}
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: in %v, want %v", step, got, want)
+		}
+	}
+	inViews("due in 2 days", "today", "upcoming", "next")
+	do(t, h, http.MethodPost, "/api/tasks/1/move", `{"list":"someday"}`)
+	inViews("moved to Someday", "someday")
+}
+
+func TestClosedDays(t *testing.T) {
+	c := &clock{}
+	h := newTestHandlerAt(t, time.UTC, c.now)
+	for i, day := range []domain.Date{"2027-02-26", "2027-02-28", "2027-03-01"} {
+		c.at(day, 9)
+		for j, action := range []string{"complete", "drop"} {
+			do(t, h, http.MethodPost, "/api/tasks", fmt.Sprintf(`{"title":"%s %s"}`, action, day))
+			do(t, h, http.MethodPost, fmt.Sprintf("/api/tasks/%d/%s", 2*i+j+1, action), "")
+		}
+	}
+	days := func(view string) []string {
+		got := []string{}
+		for _, task := range getView(t, h, view).Tasks {
+			got = append(got, task.Title+" on "+dateString(task.Dates.ClosedOn))
+		}
+		return got
+	}
+	want := func(action string) []string {
+		return []string{
+			action + " 2027-03-01 on 2027-03-01",
+			action + " 2027-02-28 on 2027-02-28",
+			action + " 2027-02-26 on 2027-02-26",
+		}
+	}
+	if got := days("completed"); !slices.Equal(got, want("complete")) {
+		t.Errorf("completed = %v", got)
+	}
+	if got := days("dropped"); !slices.Equal(got, want("drop")) {
+		t.Errorf("dropped = %v", got)
+	}
+
+	// Task 4 was dropped on 28 February. Restore it, then undo that.
+	before := getView(t, h, "dropped").Tasks[1].State()
+	after := decodeTask(t, do(t, h, http.MethodPost, "/api/tasks/4/reopen", ""))
+	if rec := revert(t, h, 4, after.State(), before); rec.Code != http.StatusOK {
+		t.Fatalf("revert: status = %d (body %s)", rec.Code, rec.Body.String())
+	}
+	if got := days("dropped"); !slices.Equal(got, want("drop")) {
+		t.Errorf("dropped after undoing a restore = %v", got)
+	}
+}
+
+func TestNewDayInTimezone(t *testing.T) {
+	london, err := domain.ParseTimezone("Europe/London")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Midnight on 1 July in London is 23:00 on 30 June in UTC.
+	midnight := time.Date(2027, 6, 30, 23, 0, 0, 0, time.UTC)
+	c := &clock{midnight.Add(-time.Minute)}
+	h := newTestHandlerAt(t, london, c.now)
+	do(t, h, http.MethodPost, "/api/tasks", `{"title":"Pay rent"}`)
+	do(t, h, http.MethodPatch, "/api/tasks/1", `{"do_at":"2027-07-01"}`)
+
+	if got := getView(t, h, "today"); got.Today != "2027-06-30" || len(got.Tasks) != 0 {
+		t.Errorf("before midnight: %+v, want 30 June with no tasks", got)
+	}
+	c.t = midnight.Add(time.Minute)
+	if got := getView(t, h, "today"); got.Today != "2027-07-01" || len(got.Tasks) != 1 {
+		t.Errorf("after midnight: %+v, want 1 July with the task", got)
 	}
 }
