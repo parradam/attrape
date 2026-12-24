@@ -369,3 +369,163 @@ describe.each(["today", "upcoming"] as const)("in %s", (id) => {
     expect(selectedTitle()).toBe("b");
   });
 });
+
+// Moving after a date change, and capture
+
+const later = "2027-03-08";
+
+function editReturns(saved: Task) {
+  return vi.spyOn(tasksApi, "edit").mockResolvedValue(saved);
+}
+
+// setDate opens a selected task, changes one date and saves with Enter.
+async function setDate(title: string, label: "Do" | "Due", value: string) {
+  fireEvent.click(screen.getByText(title));
+  open(title);
+  fireEvent.change(field(label), { target: { value } });
+  await pressIn(label, "Enter");
+}
+
+test("saving a new date moves the task and refreshes the view", async () => {
+  const a = task(1, "a", { list: "next" });
+  const b = task(2, "b", { list: "next" });
+  const c = task(3, "c", { list: "next" });
+  await show("next", [a, b, c]);
+  vi.spyOn(tasksApi, "complete").mockResolvedValue({ ...c, status: "done" });
+  await pressOn("c", "c");
+  expect(layout()).toEqual(["a", "b", "c"]);
+
+  const dated = { ...a, do_at: later };
+  editReturns(dated);
+  view.mockResolvedValue(viewData([b, dated]));
+  await setDate("a", "Do", later);
+
+  expect(layout()).toEqual(["b", "a"]);
+  expect(selectedTitle()).toBe("a");
+});
+
+test("nothing reloads for a new title, a done task, or a date in Completed", async () => {
+  const done = { status: "done", dates: dates({ closed_on: "2027-03-01" }) } as const;
+  await show("next", [task(1, "a", { list: "next" }), task(2, "b", { list: "next", ...done })]);
+
+  editReturns(task(1, "a2", { list: "next" }));
+  open("a");
+  fireEvent.change(field("Title"), { target: { value: "a2" } });
+  await pressIn("Title", "Enter");
+  expect(layout()).toEqual(["a2", "b"]);
+
+  editReturns(task(2, "b", { list: "next", due_at: later, ...done }));
+  await setDate("b", "Due", later);
+  expect(screen.getByText("Due Mon 8 Mar")).toBeTruthy();
+  expect(view).toHaveBeenCalledTimes(1);
+  cleanup();
+
+  await show("completed", [task(2, "b", done)]);
+  await setDate("b", "Due", later);
+  expect(view).toHaveBeenCalledTimes(2);
+});
+
+test.each([
+  ["today", "Due", later, "b", ["a", "c"], "c"],
+  ["today", "Due", later, "c", ["a", "b"], "b"],
+  ["upcoming", "Due", "", "b", ["# Tomorrow", "a", "# Wed 3 Mar", "c"], "c"],
+  ["upcoming", "Due", "", "c", ["# Tomorrow", "a", "b"], "b"],
+] as const)(
+  "in %s, a new %s date of “%s” takes %s out and selects a neighbour",
+  async (id, label, value, title, want, selected) => {
+    await show(id, threeSoon());
+    const n = title === "b" ? 2 : 3;
+    editReturns(task(n, title, { due_at: value || null }));
+    view.mockResolvedValue(viewData(threeSoon().filter((t) => t.id !== n)));
+    await setDate(title, label, value);
+    expect(layout()).toEqual(want);
+    expect(selectedTitle()).toBe(selected);
+  },
+);
+
+test.each([
+  ["still in Today", day3, true],
+  ["no longer in Today", later, false],
+])("on mobile, Waiting after a date change saves both: %s", async (_, due, stays) => {
+  await show("today", threeSoon());
+  const saved = stays ? soon(2, "b", due) : task(2, "b", { due_at: due });
+  const moved: Task = { ...saved, list: "waiting" };
+  const edit = editReturns(saved);
+  const move = vi.spyOn(tasksApi, "move").mockResolvedValue(moved);
+  const revert = vi.spyOn(tasksApi, "revert").mockResolvedValue(saved);
+  view.mockResolvedValue(viewData(stays ? [soon(1, "a", day2), saved] : [soon(1, "a", day2)]));
+
+  open("b");
+  fireEvent.change(field("Due"), { target: { value: due } });
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Waiting" }));
+  });
+
+  expect(edit).toHaveBeenCalledExactlyOnceWith(2, { title: "b", description: "", due_at: due });
+  expect(move).toHaveBeenCalledExactlyOnceWith(2, "waiting");
+  expect(layout()).toEqual(stays ? ["a", "b"] : ["a"]);
+  if (stays) expect(within(rowOf("b")).getByText("Waiting")).toBeTruthy();
+
+  // Undo goes back to the task as it was saved, not as it was before the edit.
+  await press("u");
+  expect(revert).toHaveBeenCalledExactlyOnceWith(2, stateOf(moved), stateOf(saved));
+});
+
+test("clicking another task saves the date and keeps the other task selected", async () => {
+  await show("today", threeSoon());
+  const edit = editReturns(soon(1, "a", day3));
+  view.mockResolvedValue(viewData([soon(2, "b", day2), soon(1, "a", day3), soon(3, "c", day3)]));
+
+  fireEvent.click(screen.getByText("a"));
+  open("a");
+  fireEvent.change(field("Due"), { target: { value: day3 } });
+  await act(async () => {
+    fireEvent.blur(field("Due"), { relatedTarget: null });
+    fireEvent.click(screen.getByText("c"));
+  });
+
+  expect(edit).toHaveBeenCalledTimes(1);
+  expect(layout()).toEqual(["b", "a", "c"]);
+  expect(selectedTitle()).toBe("c");
+});
+
+test("opening another task while a date is saving leaves it open", async () => {
+  await show("today", threeSoon());
+  let finish: (t: Task) => void = () => undefined;
+  vi.spyOn(tasksApi, "edit").mockReturnValue(new Promise((resolve) => (finish = resolve)));
+  open("a");
+  fireEvent.change(field("Due"), { target: { value: day3 } });
+  fireEvent.blur(field("Due"), { relatedTarget: null });
+  open("b");
+  await act(async () => {
+    finish(soon(1, "a", day3));
+    await Promise.resolve();
+  });
+  expect(field("Title").value).toBe("b");
+});
+
+test("a saved date still shows if the view can't reload", async () => {
+  await show("next", [task(1, "a", { list: "next" })]);
+  editReturns(task(1, "a", { list: "next", do_at: later }));
+  view.mockRejectedValue(new Error("network down"));
+  await setDate("a", "Do", later);
+  expect(screen.getByRole("alert").textContent).toBe("Network down.");
+  expect(screen.getByText("Mon 8 Mar")).toBeTruthy();
+  expect(screen.queryByLabelText("Do")).toBeNull();
+});
+
+test("a captured task goes above tasks with a future Do date", async () => {
+  await show("inbox", [
+    task(1, "arrived", { do_at: "2027-03-01", dates: dates({ do_arrived: true }) }),
+    task(2, "undated"),
+    task(3, "future", { do_at: later }),
+  ]);
+  vi.spyOn(tasksApi, "create").mockResolvedValue(task(4, "captured"));
+  await press("q");
+  const dialog = screen.getByRole("dialog", { name: "New task" });
+  await act(async () => {
+    fireEvent.submit(dialog);
+  });
+  expect(layout()).toEqual(["arrived", "undated", "captured", "future"]);
+  expect(selectedTitle()).toBe("captured");
+});

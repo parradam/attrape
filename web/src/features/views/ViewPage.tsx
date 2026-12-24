@@ -36,6 +36,9 @@ export function ViewPage({
   onShowShortcuts,
 }: Props) {
   const [tasks, setTasks] = useState<Task[] | null>(null);
+  // latest is tasks without waiting for a render, for code that runs after a
+  // request.
+  const latest = useRef<Task[]>([]);
   // today is the day the tasks were loaded for.
   const [today, setToday] = useState("");
   // days is the day each task was under when the view loaded, for the views
@@ -54,9 +57,14 @@ export function ViewPage({
   // undoing is true while an undo or redo is waiting for the server.
   const undoing = useRef(false);
 
+  const updateTasks = useCallback((tasks: Task[]) => {
+    latest.current = tasks;
+    setTasks(tasks);
+  }, []);
+
   const show = useCallback(
     (data: ViewData) => {
-      setTasks(data.tasks);
+      updateTasks(data.tasks);
       setToday(data.today);
       setDays(
         new Map(
@@ -67,7 +75,7 @@ export function ViewPage({
         ),
       );
     },
-    [view],
+    [view, updateTasks],
   );
 
   useEffect(() => {
@@ -125,7 +133,7 @@ export function ViewPage({
   );
 
   function replace(task: Task) {
-    setTasks((ts) => ts?.map((t) => (t.id === task.id ? task : t)) ?? null);
+    updateTasks(latest.current.map((t) => (t.id === task.id ? task : t)));
   }
 
   // toggle is the checkbox and swipe: complete an open task, or reopen or
@@ -144,11 +152,10 @@ export function ViewPage({
   async function change(task: Task, call: (id: number) => Promise<Task>) {
     if (pending.current.has(task.id) || undoing.current) return;
     pending.current.add(task.id);
-    const before = tasks ?? [];
     try {
       const updated = await call(task.id);
       setError("");
-      place(updated, before);
+      place(updated);
       const label = history.record(task, updated);
       if (label) showToast(label, true);
     } catch (err) {
@@ -163,12 +170,11 @@ export function ViewPage({
   async function step(direction: "undo" | "redo") {
     if (pending.current.size > 0 || undoing.current) return;
     undoing.current = true;
-    const before = tasks ?? [];
     try {
       const result = await (direction === "undo" ? history.undo() : history.redo());
       if (!result) return;
       setError("");
-      if (result.task) place(result.task, before);
+      if (result.task) place(result.task);
       showToast(result.message);
     } catch (err) {
       setError(errorMessage(err));
@@ -193,23 +199,21 @@ export function ViewPage({
     return !view.closed && task.status === "open" && !belongsHere(task);
   }
 
-  // place shows a task the server returned, given the tasks shown before.
+  // place shows a task the server returned.
   // When it no longer belongs in this view, it leaves, and the selection
   // moves to the next task down, or the one above if it was the last. When a
   // task now belongs here but isn't shown, as after undoing a move, or undoing
   // a reopen once the task has left Completed, the view reloads to put it in
   // its place, and it's selected. A status change leaves the task in place
   // until the next load.
-  function place(task: Task, before: Task[]) {
+  function place(task: Task) {
+    const before = latest.current;
     const shown = before.some((t) => t.id === task.id);
     if (leaves(task)) {
       if (!shown) return;
-      const i = before.findIndex((t) => t.id === task.id);
-      const rest = before.filter((t) => t.id !== task.id);
-      // rest[i] is the next task down; past the end, the one above.
-      const neighbour = rest.at(Math.min(i, rest.length - 1));
-      setTasks((ts) => ts?.filter((t) => t.id !== task.id) ?? null);
-      setSelectedId((id) => (id === task.id ? (neighbour?.id ?? null) : id));
+      const after = before.filter((t) => t.id !== task.id);
+      updateTasks(after);
+      selectNeighbour(task.id, before, after);
     } else if (shown) {
       replace(task);
     } else if (belongsHere(task)) {
@@ -223,8 +227,50 @@ export function ViewPage({
     }
   }
 
-  async function save(task: Task, changes: TaskChanges) {
-    replace(await tasksApi.edit(task.id, changes));
+  // selectNeighbour moves the selection off a task that has gone: to the next
+  // task down, or the one above if it was the last.
+  function selectNeighbour(id: number, before: Task[], after: Task[]) {
+    const i = before.findIndex((t) => t.id === id);
+    const stillHere = (t: Task) => after.some((a) => a.id === t.id);
+    const neighbour =
+      before.slice(i + 1).find(stillHere) ?? before.slice(0, i).filter(stillHere).at(-1);
+    setSelectedId((selected) => (selected === id ? (neighbour?.id ?? null) : selected));
+  }
+
+  // save sends an edit and returns the saved task. A new date can move an open
+  // task or take it out of the view, so the view reloads. Dates don't affect
+  // where a done or dropped task is.
+  async function save(task: Task, changes: TaskChanges): Promise<Task> {
+    const saved = await tasksApi.edit(task.id, changes);
+    replace(saved);
+    const dated = changes.do_at !== undefined || changes.due_at !== undefined;
+    if (dated && saved.status === "open" && !view.closed) await reloadAfter(saved);
+    return saved;
+  }
+
+  // reloadAfter reloads the view after a task's date changed. The task is saved
+  // by now, so a failure is the page's error, not the editor's.
+  async function reloadAfter(task: Task) {
+    try {
+      const data = await tasksApi.view(view.id);
+      const before = latest.current;
+      show(data);
+      if (!data.tasks.some((t) => t.id === task.id)) {
+        selectNeighbour(task.id, before, data.tasks);
+      }
+    } catch (err) {
+      setError(errorMessage(err));
+    }
+  }
+
+  // addCaptured puts a new Inbox task after the others with no Do date, above
+  // any with a future one, and selects it.
+  function addCaptured(task: Task) {
+    const before = latest.current;
+    const future = before.findIndex((t) => t.do_at !== null && t.do_at > today);
+    const i = future === -1 ? before.length : future;
+    updateTasks([...before.slice(0, i), task, ...before.slice(i)]);
+    setSelectedId(task.id);
   }
 
   // groups splits the tasks by day heading. A view without them is one group.
@@ -281,12 +327,13 @@ export function ViewPage({
                     onSelect={() => setSelectedId(task.id)}
                     onToggle={() => toggle(task)}
                     lists={lists}
-                    onMove={(list) => void change(task, (id) => tasksApi.move(id, list))}
-                    onDrop={() => void change(task, tasksApi.drop)}
-                    onReopen={() => void change(task, tasksApi.reopen)}
+                    onMove={(task, list) => void change(task, (id) => tasksApi.move(id, list))}
+                    onDrop={(task) => void change(task, tasksApi.drop)}
+                    onReopen={(task) => void change(task, tasksApi.reopen)}
                     onOpen={() => setEditingId(task.id)}
                     onSave={(changes) => save(task, changes)}
-                    onClose={() => setEditingId(null)}
+                    // Another task may have been opened while this one was saving.
+                    onClose={() => setEditingId((id) => (id === task.id ? null : id))}
                   />
                 ))}
               </ul>
@@ -302,8 +349,7 @@ export function ViewPage({
             onCreated={(task) => {
               // Quick capture always adds to the Inbox; elsewhere, say so.
               if (view.id === "inbox") {
-                setTasks((ts) => [...(ts ?? []), task]);
-                setSelectedId(task.id);
+                addCaptured(task);
               } else {
                 showToast("Added to Inbox");
               }
