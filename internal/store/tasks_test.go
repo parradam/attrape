@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -62,7 +63,7 @@ func TestTaskRoundTrip(t *testing.T) {
 		t.Errorf("created_at = %v, want %v", got.CreatedAt, created.CreatedAt)
 	}
 
-	if err := got.Edit("Buy oat milk", "semi-skimmed", t0.Add(time.Hour)); err != nil {
+	if err := got.Edit("Buy oat milk", "semi-skimmed", nil, nil, t0.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	if err := got.Move(domain.ListWaiting, t0.Add(time.Hour)); err != nil {
@@ -187,7 +188,7 @@ func TestListDropped(t *testing.T) {
 	assertTitles(t, "dropped", tasks, err, "dropped third", "dropped second", "dropped first")
 
 	// Editing a dropped task updates it, so it moves to the top.
-	if err := first.Edit("dropped first, edited", "", t0.Add(time.Hour)); err != nil {
+	if err := first.Edit("dropped first, edited", "", nil, nil, t0.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.UpdateTask(ctx, first); err != nil {
@@ -251,4 +252,42 @@ func TestListsEmpty(t *testing.T) {
 	assertTitles(t, "completed", tasks, err)
 	tasks, err = s.ListDropped(ctx)
 	assertTitles(t, "dropped", tasks, err)
+}
+
+func TestDatesRoundTrip(t *testing.T) {
+	s := openTest(t)
+	do, due := domain.Date("2027-03-05"), domain.Date("2027-03-09")
+	tests := []struct {
+		name        string
+		doAt, dueAt *domain.Date
+	}{
+		{"both", &do, &due},
+		{"only Do", &do, nil},
+		{"only Due", nil, &due},
+		{"neither", nil, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			check := func(step string, id int64) domain.Task {
+				t.Helper()
+				got, err := s.GetTask(context.Background(), id)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !reflect.DeepEqual(got.DoAt, tt.doAt) || !reflect.DeepEqual(got.DueAt, tt.dueAt) {
+					t.Errorf("%s: dates = %v, %v, want %v, %v", step, got.DoAt, got.DueAt, tt.doAt, tt.dueAt)
+				}
+				return got
+			}
+			created := create(t, s, "dated", t0, func(t *domain.Task) { t.DoAt, t.DueAt = tt.doAt, tt.dueAt })
+			check("created", created.ID)
+
+			other := create(t, s, "edited", t0, nil)
+			other.DoAt, other.DueAt = tt.doAt, tt.dueAt
+			if err := s.UpdateTask(context.Background(), other); err != nil {
+				t.Fatal(err)
+			}
+			check("updated", other.ID)
+		})
+	}
 }

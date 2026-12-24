@@ -57,8 +57,8 @@ type Task struct {
 	List        List       `json:"list"`
 	ProjectID   *int64     `json:"project_id"`
 	AreaID      *int64     `json:"area_id"`
-	DoAt        *time.Time `json:"do_at"`
-	DueAt       *time.Time `json:"due_at"`
+	DoAt        *Date      `json:"do_at"`
+	DueAt       *Date      `json:"due_at"`
 	CompletedAt *time.Time `json:"completed_at"`
 	CreatedAt   time.Time  `json:"created_at"`
 	UpdatedAt   time.Time  `json:"updated_at"`
@@ -81,14 +81,18 @@ func NewTask(title, description string, now time.Time) (Task, error) {
 	}, nil
 }
 
-// Edit changes the title and description. On error the task is unchanged.
-func (t *Task) Edit(title, description string, now time.Time) error {
+// Edit changes the title, description and dates; a nil date clears it. Any
+// date is allowed, including a Do date after the Due date. On error the task is
+// unchanged.
+func (t *Task) Edit(title, description string, doAt, dueAt *Date, now time.Time) error {
 	title, err := cleanTitle(title)
 	if err != nil {
 		return err
 	}
 	t.Title = title
 	t.Description = description
+	t.DoAt = doAt
+	t.DueAt = dueAt
 	t.UpdatedAt = stamp(now)
 	return nil
 }
