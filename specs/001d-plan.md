@@ -1,7 +1,7 @@
 # 001d — Plan
 
 **Spec:** 001d-spec.md
-**Status:** Approved
+**Status:** Built
 
 ## 1. Decisions for you
 - D1. How dates are stored. **Recommend:** Do and Due are stored as plain days, such as `2027-03-05`, in the existing `do_at` and `due_at` columns. A day has no timezone, so changing `TZ` later never shifts a date you set. No new dependency.
@@ -122,4 +122,12 @@ The T and M numbers are the tests in section 2 that each step makes pass.
   - Docs: DECISIONS.md entries for dates as plain days, `TZ`, Today and Upcoming filtered in Go, the new order in Inbox, Next Actions, Waiting and Someday, and `dropped_at`. ARCHITECTURE.md for the API, data and where date rules live.
 
 ## Changes during the build
-None yet.
+- **Darker colours for date notes (step 5):** the app's usual grey and blue don't reach the 4.5:1 contrast that check M2 asks for, so date notes use slightly darker shades of grey, blue, amber and red.
+- **Opening a second task while the first is saving (step 7):** this closed the second task's editor. It was an old bug, but waiting for the view to reload would have made it more likely, so it's fixed here with its own test.
+- **How the manual checks were run:** in headless Chrome, driven by a temporary script that isn't in the repo. It sends real touch events, so swipes were checked too. The browser's calendar pop-up can't be seen that way, so dates were typed into the fields.
+- **Code review fixes, each with a test:**
+  - If the view failed to load the new day, it stayed on the old one. It now tries again the next time you come back to the tab.
+  - A reload could close an editor you had just opened and lose what you'd typed. It now waits until that editor is closed.
+  - A reload could show a task you had just completed as open again. The view is now fetched again if something changed in the meantime.
+  - Clearing a date with the keyboard moved the focus out of the editor, so the next key could act on the task. The focus now goes to the date field.
+  - A task completed, given a new date and then reopened stayed in its old place. The view now reloads when it's reopened, as it does after any other date change (D4 in section 1).
