@@ -31,7 +31,11 @@ export function DateField({ label, value, onChange, ref }: Props) {
           aria-label={`Clear ${label} date`}
           // Keep focus in the card, so the press doesn't also save it on blur.
           onMouseDown={(e) => e.preventDefault()}
-          onClick={() => onChange("")}
+          onClick={(e) => {
+            // The button goes once the date is cleared, so don't lose the focus.
+            if (document.activeElement === e.currentTarget) ref.current?.focus();
+            onChange("");
+          }}
           className="grid size-8 place-items-center text-muted hover:text-ink"
         >
           <CrossIcon className="size-4" />
