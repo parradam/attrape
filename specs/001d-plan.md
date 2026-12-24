@@ -1,7 +1,7 @@
 # 001d — Plan
 
 **Spec:** 001d-spec.md
-**Status:** Draft
+**Status:** Approved
 
 ## 1. Decisions for you
 - D1. How dates are stored. **Recommend:** Do and Due are stored as plain days, such as `2027-03-05`, in the existing `do_at` and `due_at` columns. A day has no timezone, so changing `TZ` later never shifts a date you set. No new dependency.
