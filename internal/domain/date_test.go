@@ -115,11 +115,11 @@ func TestEditDates(t *testing.T) {
 func TestDoArrived(t *testing.T) {
 	for d, want := range map[Date]bool{"2027-02-28": true, today: true, "2027-03-02": false} {
 		task := Task{Status: StatusOpen, DoAt: &d}
-		if got := task.DatesOn(today).DoArrived; got != want {
+		if got := task.DatesOn(today, time.UTC).DoArrived; got != want {
 			t.Errorf("Do %s: arrived = %v, want %v", d, got, want)
 		}
 	}
-	if (Task{Status: StatusOpen}).DatesOn(today).DoArrived {
+	if (Task{Status: StatusOpen}).DatesOn(today, time.UTC).DoArrived {
 		t.Error("a task with no Do date has arrived")
 	}
 }
@@ -140,7 +140,7 @@ func TestDueWarning(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(string(tt.due), func(t *testing.T) {
-			got := Task{Status: StatusOpen, DueAt: &tt.due}.DatesOn(today)
+			got := Task{Status: StatusOpen, DueAt: &tt.due}.DatesOn(today, time.UTC)
 			if got.DueInDays == nil || *got.DueInDays != tt.days {
 				t.Errorf("due in days = %v, want %d", got.DueInDays, tt.days)
 			}
@@ -149,7 +149,7 @@ func TestDueWarning(t *testing.T) {
 			}
 		})
 	}
-	if got := (Task{Status: StatusOpen}).DatesOn(today); got.DueInDays != nil || got.DueWarning {
+	if got := (Task{Status: StatusOpen}).DatesOn(today, time.UTC); got.DueInDays != nil || got.DueWarning {
 		t.Errorf("no Due date: got %+v", got)
 	}
 }
@@ -195,5 +195,23 @@ func TestParseTimezone(t *testing.T) {
 		if _, err := ParseTimezone(name); err == nil || !strings.Contains(err.Error(), name) {
 			t.Errorf("%q: err = %v, want one naming the value", name, err)
 		}
+	}
+}
+
+func TestClosedOn(t *testing.T) {
+	// 00:30 on 1 July in London is 23:30 on 30 June in UTC.
+	at := time.Date(2027, 6, 30, 23, 30, 0, 0, time.UTC)
+	for _, act := range []func(*Task){func(t *Task) { t.Complete(at) }, func(t *Task) { t.Drop(at) }} {
+		task := Task{Status: StatusOpen, List: ListNext}
+		act(&task)
+		for name, want := range map[string]Date{"Europe/London": "2027-07-01", "UTC": "2027-06-30"} {
+			got := task.DatesOn(today, mustTimezone(t, name)).ClosedOn
+			if got == nil || *got != want {
+				t.Errorf("%s in %s: closed on %v, want %s", task.Status, name, got, want)
+			}
+		}
+	}
+	if got := (Task{Status: StatusOpen}).DatesOn(today, time.UTC).ClosedOn; got != nil {
+		t.Errorf("open task closed on %v, want none", *got)
 	}
 }

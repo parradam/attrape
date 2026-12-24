@@ -16,7 +16,7 @@ var ErrNotFound = errors.New("not found")
 const timeLayout = "2006-01-02T15:04:05.000000Z"
 
 const taskColumns = `id, title, description, status, list, project_id, area_id,
-	do_at, due_at, completed_at, created_at, updated_at`
+	do_at, due_at, completed_at, dropped_at, created_at, updated_at`
 
 // taskOrder is the standard task ordering: soonest do_at first, then
 // undated tasks oldest first. Every view of open tasks uses it; Completed and
@@ -26,9 +26,9 @@ const taskOrder = `do_at IS NULL, do_at, created_at, id`
 // CreateTask inserts t and sets its ID.
 func (s *Store) CreateTask(ctx context.Context, t *domain.Task) error {
 	res, err := s.db.ExecContext(ctx, `INSERT INTO tasks (title, description, status, list, project_id, area_id,
-		do_at, due_at, completed_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		do_at, due_at, completed_at, dropped_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		t.Title, t.Description, t.Status, t.List, t.ProjectID, t.AreaID,
-		t.DoAt, t.DueAt, formatTimePtr(t.CompletedAt),
+		t.DoAt, t.DueAt, formatTimePtr(t.CompletedAt), formatTimePtr(t.DroppedAt),
 		formatTime(t.CreatedAt), formatTime(t.UpdatedAt))
 	if err != nil {
 		return err
@@ -50,10 +50,10 @@ func (s *Store) GetTask(ctx context.Context, id int64) (domain.Task, error) {
 // UpdateTask saves every field of t, or returns ErrNotFound.
 func (s *Store) UpdateTask(ctx context.Context, t domain.Task) error {
 	res, err := s.db.ExecContext(ctx, `UPDATE tasks SET title = ?, description = ?, status = ?, list = ?,
-		project_id = ?, area_id = ?, do_at = ?, due_at = ?, completed_at = ?, created_at = ?, updated_at = ?
+		project_id = ?, area_id = ?, do_at = ?, due_at = ?, completed_at = ?, dropped_at = ?, created_at = ?, updated_at = ?
 		WHERE id = ?`,
 		t.Title, t.Description, t.Status, t.List, t.ProjectID, t.AreaID,
-		t.DoAt, t.DueAt, formatTimePtr(t.CompletedAt),
+		t.DoAt, t.DueAt, formatTimePtr(t.CompletedAt), formatTimePtr(t.DroppedAt),
 		formatTime(t.CreatedAt), formatTime(t.UpdatedAt), t.ID)
 	if err != nil {
 		return err
@@ -79,9 +79,9 @@ func (s *Store) ListCompleted(ctx context.Context) ([]domain.Task, error) {
 	return s.listTasks(ctx, `status = 'done'`, `completed_at DESC, id DESC`)
 }
 
-// ListDropped returns dropped tasks, most recently updated first.
+// ListDropped returns dropped tasks, most recently dropped first.
 func (s *Store) ListDropped(ctx context.Context) ([]domain.Task, error) {
-	return s.listTasks(ctx, `status = 'dropped'`, `updated_at DESC, id DESC`)
+	return s.listTasks(ctx, `status = 'dropped'`, `dropped_at DESC, id DESC`)
 }
 
 // listTasks returns the tasks matching where, in order. It never returns a
@@ -110,18 +110,20 @@ type scanner interface {
 
 func scanTask(row scanner) (domain.Task, error) {
 	var (
-		t                    domain.Task
-		completedAt          sql.NullString
-		createdAt, updatedAt string
+		t                      domain.Task
+		completedAt, droppedAt sql.NullString
+		createdAt, updatedAt   string
 	)
 	err := row.Scan(&t.ID, &t.Title, &t.Description, &t.Status, &t.List, &t.ProjectID, &t.AreaID,
-		&t.DoAt, &t.DueAt, &completedAt, &createdAt, &updatedAt)
+		&t.DoAt, &t.DueAt, &completedAt, &droppedAt, &createdAt, &updatedAt)
 	if err != nil {
 		return domain.Task{}, err
 	}
 
 	var errs []error
 	t.CompletedAt, err = parseTimePtr(completedAt)
+	errs = append(errs, err)
+	t.DroppedAt, err = parseTimePtr(droppedAt)
 	errs = append(errs, err)
 	t.CreatedAt, err = parseTime(createdAt)
 	errs = append(errs, err)

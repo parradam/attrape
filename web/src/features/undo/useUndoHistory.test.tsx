@@ -140,3 +140,22 @@ test("a change recorded while an undo is waiting is kept, and clears redo", asyn
   await act(() => h.current.undo());
   expect(revert).toHaveBeenLastCalledWith(2, stateOf(b1), stateOf(b0));
 });
+
+test("undoing a drop or a restore sends the exact dropped time", async () => {
+  const droppedAt = "2026-10-24T11:00:00.000000Z";
+  const open = task(2, "b", { dropped_at: null });
+  const dropped = task(2, "b", { status: "dropped", dropped_at: droppedAt });
+  const h = setup();
+
+  h.current.record(open, dropped);
+  await act(() => h.current.undo());
+  let [, from, to] = revert.mock.lastCall ?? [];
+  expect(from).toMatchObject({ status: "dropped", dropped_at: droppedAt });
+  expect(to).toMatchObject({ status: "open", dropped_at: null });
+
+  h.current.record(dropped, open);
+  await act(() => h.current.undo());
+  [, from, to] = revert.mock.lastCall ?? [];
+  expect(from).toMatchObject({ status: "open", dropped_at: null });
+  expect(to).toMatchObject({ status: "dropped", dropped_at: droppedAt });
+});

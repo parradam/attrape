@@ -36,7 +36,7 @@ func TestMigrationsApplyCleanly(t *testing.T) {
 	}
 
 	if _, err := s.db.Exec(`SELECT id, title, description, status, list, project_id, area_id,
-		do_at, due_at, completed_at, created_at, updated_at FROM tasks`); err != nil {
+		do_at, due_at, completed_at, dropped_at, created_at, updated_at FROM tasks`); err != nil {
 		t.Fatalf("tasks table: %v", err)
 	}
 }
@@ -125,4 +125,53 @@ func userVersion(t *testing.T, s *Store) int {
 		t.Fatal(err)
 	}
 	return v
+}
+
+// A database from before 001d has no dropped_at column. Migrating it gives
+// each dropped task its last updated time, the closest thing recorded.
+func TestMigrateFrom001c(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "test.db")
+	db, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"001_tasks.sql", "002_task_list.sql"} {
+		body, err := migrations.ReadFile("migrations/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(string(body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const created, updated = "2026-10-24T09:00:00.000000Z", "2026-11-01T10:00:00.000000Z"
+	if _, err := db.Exec(`PRAGMA user_version = 2;
+		INSERT INTO tasks (title, status, completed_at, created_at, updated_at) VALUES
+			('Open task', 'open', NULL, ?1, ?2),
+			('Done task', 'done', ?2, ?1, ?2),
+			('Dropped task', 'dropped', NULL, ?1, ?2)`, created, updated); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	s, err := Open(path)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := s.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	for title, want := range map[string]string{"Open task": "", "Done task": "", "Dropped task": updated} {
+		var got sql.NullString
+		if err := s.db.QueryRow(`SELECT dropped_at FROM tasks WHERE title = ?`, title).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if got.String != want {
+			t.Errorf("%s: dropped_at = %q, want %q", title, got.String, want)
+		}
+	}
 }

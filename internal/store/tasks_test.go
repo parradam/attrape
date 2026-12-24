@@ -187,7 +187,7 @@ func TestListDropped(t *testing.T) {
 	tasks, err := s.ListDropped(ctx)
 	assertTitles(t, "dropped", tasks, err, "dropped third", "dropped second", "dropped first")
 
-	// Editing a dropped task updates it, so it moves to the top.
+	// Editing a dropped task leaves it in place.
 	if err := first.Edit("dropped first, edited", "", nil, nil, t0.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
@@ -195,7 +195,7 @@ func TestListDropped(t *testing.T) {
 		t.Fatal(err)
 	}
 	tasks, err = s.ListDropped(ctx)
-	assertTitles(t, "dropped after edit", tasks, err, "dropped first, edited", "dropped third", "dropped second")
+	assertTitles(t, "dropped after edit", tasks, err, "dropped third", "dropped second", "dropped first, edited")
 }
 
 // Every task appears in exactly one view.
