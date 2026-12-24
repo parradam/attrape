@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { errorMessage } from "../../api/client";
 import { tasksApi, type Task, type TaskChanges, type ViewData } from "../../api/tasks";
 import { useShortcuts } from "../../hooks/useShortcuts";
@@ -84,6 +84,41 @@ export function ViewPage({
       (err: unknown) => setError(errorMessage(err)),
     );
   }, [view.id, show]);
+
+  // newDay is true once the server's day has moved on from the one shown.
+  const [newDay, setNewDay] = useState(false);
+
+  // Coming back to the tab checks for a new day. On the same day the view stays
+  // as it is, so tasks just completed don't vanish. With no connection there's
+  // nothing to do; the next visit checks again.
+  const checkDay = useEffectEvent(() => {
+    if (document.visibilityState !== "visible" || !today) return;
+    tasksApi.view(view.id).then(
+      (data) => setNewDay(data.today !== today),
+      () => undefined,
+    );
+  });
+
+  useEffect(() => {
+    window.addEventListener("focus", checkDay);
+    document.addEventListener("visibilitychange", checkDay);
+    return () => {
+      window.removeEventListener("focus", checkDay);
+      document.removeEventListener("visibilitychange", checkDay);
+    };
+  }, []);
+
+  // A new day reloads the view, but not under an open editor.
+  useEffect(() => {
+    if (!newDay || editingId !== null) return;
+    tasksApi.view(view.id).then(
+      (data) => {
+        show(data);
+        setNewDay(false);
+      },
+      (err: unknown) => setError(errorMessage(err)),
+    );
+  }, [newDay, editingId, view.id, show]);
 
   // Move the selection by step, starting from the top if nothing is selected.
   function move(step: number) {

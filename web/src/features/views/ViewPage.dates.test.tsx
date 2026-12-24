@@ -190,9 +190,10 @@ function soon(id: number, title: string, day: string, extra: Partial<Task> = {})
 
 // layout is the view as text: each day heading, then its tasks' titles.
 function layout() {
-  return [...document.querySelectorAll("main h2, main li")].map((el) =>
-    el.tagName === "H2" ? `# ${el.textContent}` : (el.querySelector("p")?.textContent ?? "editor"),
-  );
+  return [...document.querySelectorAll("main h2, main li")].map((el) => {
+    if (el.tagName === "H2") return `# ${el.textContent}`;
+    return el.querySelector("input") ? "editor" : el.querySelector("p")?.textContent;
+  });
 }
 
 function rowOf(title: string): HTMLElement {
@@ -585,4 +586,64 @@ test.each(closedViews)("a task reopened in %s stays under its heading", async (i
   await pressOn("b", "o");
   expect(layout()).toEqual(["# Today", "a", "# Yesterday", "b", "c"]);
   expect(screen.getByText("b").className).not.toMatch(/line-through|text-muted/);
+});
+
+// A new day
+
+async function comeBack(event: "focus" | "visibilitychange") {
+  await act(async () => {
+    if (event === "focus") fireEvent.focus(window);
+    else fireEvent(document, new Event("visibilitychange"));
+    await Promise.resolve();
+  });
+}
+
+describe.each(["focus", "visibilitychange"] as const)("coming back to the tab (%s)", (event) => {
+  test("on the same day changes nothing", async () => {
+    await show("today", threeSoon());
+    const [, b] = threeSoon();
+    vi.spyOn(tasksApi, "complete").mockResolvedValue({ ...b, status: "done" });
+    await pressOn("b", "c");
+    view.mockResolvedValue(viewData(threeSoon().filter((t) => t.id !== 2)));
+
+    await comeBack(event);
+
+    expect(layout()).toEqual(["a", "b", "c"]);
+    expect(screen.getByText("b").className).toContain("line-through");
+  });
+
+  test("on a new day shows that day", async () => {
+    await show("upcoming", threeSoon());
+    expect(layout()).toEqual(["# Tomorrow", "a", "b", "# Wed 3 Mar", "c"]);
+    view.mockResolvedValue(viewData([soon(3, "c", day3)], day2));
+
+    await comeBack(event);
+
+    expect(layout()).toEqual(["# Tomorrow", "c"]);
+  });
+
+  test("on a new day waits for an open editor", async () => {
+    await show("today", threeSoon());
+    open("a");
+    fireEvent.change(field("Title"), { target: { value: "a, edited" } });
+    const edited = soon(1, "a, edited", day2);
+    view.mockResolvedValue(viewData([edited], day2));
+
+    await comeBack(event);
+    expect(field("Title").value).toBe("a, edited");
+    expect(layout()).toEqual(["editor", "b", "c"]);
+
+    const edit = editReturns(edited);
+    await pressIn("Title", "Enter");
+    expect(edit).toHaveBeenCalledExactlyOnceWith(1, { title: "a, edited", description: "" });
+    expect(layout()).toEqual(["a, edited"]);
+  });
+});
+
+test("coming back with no connection leaves the view as it is", async () => {
+  await show("today", threeSoon());
+  view.mockRejectedValue(new Error("network down"));
+  await comeBack("focus");
+  expect(layout()).toEqual(["a", "b", "c"]);
+  expect(screen.queryByRole("alert")).toBeNull();
 });
