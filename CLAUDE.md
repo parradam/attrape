@@ -16,6 +16,7 @@
 - Business rules live in one place (`internal/domain`), with table-driven tests. Handlers and UI components don't re-implement them.
 - Ask before adding a dependency.
 - British English in UI text.
+- Specs and plans must make sense on their own. Explain every reference or say where to find it, and name things instead of counting them: "Inbox, Next Actions, Waiting and Someday", not "the four lists".
 - Keep it simple and consistent with existing code. Later work copies its patterns.
 
 ## Commands
