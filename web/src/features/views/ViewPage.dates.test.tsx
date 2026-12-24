@@ -647,3 +647,108 @@ test("coming back with no connection leaves the view as it is", async () => {
   expect(layout()).toEqual(["a", "b", "c"]);
   expect(screen.queryByRole("alert")).toBeNull();
 });
+
+// Reloads that overlap with something else
+
+// held makes the next view request wait until it's finished by hand.
+function held() {
+  let finish: (tasks: Task[], today?: string) => Promise<void> = () => Promise.resolve();
+  view.mockReturnValueOnce(
+    new Promise((resolve) => {
+      finish = (tasks, today) =>
+        act(async () => {
+          resolve(viewData(tasks, today));
+          await Promise.resolve();
+        });
+    }),
+  );
+  return (tasks: Task[], today?: string) => finish(tasks, today);
+}
+
+test("a new day that fails to load is tried again on the next visit", async () => {
+  await show("today", threeSoon());
+  view.mockResolvedValueOnce(viewData([], day2)).mockRejectedValueOnce(new Error("network down"));
+  await comeBack("focus");
+  expect(layout()).toEqual(["a", "b", "c"]);
+
+  view.mockResolvedValue(viewData([soon(3, "c", day3)], day2));
+  await comeBack("focus");
+  expect(layout()).toEqual(["c"]);
+});
+
+test("a new day that arrives after opening an editor waits for it", async () => {
+  await show("today", threeSoon());
+  view.mockResolvedValueOnce(viewData([], day2));
+  const finish = held();
+  await comeBack("focus");
+  open("b");
+  fireEvent.change(field("Title"), { target: { value: "b, typing" } });
+  view.mockResolvedValue(viewData([soon(3, "c", day3)], day2));
+
+  await finish([soon(3, "c", day3)], day2);
+  expect(field("Title").value).toBe("b, typing");
+
+  editReturns(soon(2, "b, typing", day2));
+  await pressIn("Title", "Enter");
+  expect(layout()).toEqual(["c"]);
+});
+
+test("saving a date doesn't reload under another open editor", async () => {
+  await show("today", threeSoon());
+  editReturns(soon(1, "a", day3));
+  const finish = held();
+  await setDate("a", "Due", day3);
+  open("b");
+  fireEvent.change(field("Title"), { target: { value: "b, typing" } });
+  view.mockResolvedValue(viewData([soon(1, "a", day3)]));
+
+  await finish([soon(1, "a", day3)]);
+  expect(field("Title").value).toBe("b, typing");
+
+  editReturns(soon(2, "b, typing", day2));
+  await pressIn("Title", "Enter");
+  expect(layout()).toEqual(["a"]);
+});
+
+test("a reload that's older than a change is fetched again", async () => {
+  await show("today", threeSoon());
+  const [a, b, c] = threeSoon();
+  const done: Task = { ...b, status: "done" };
+  editReturns(a);
+  vi.spyOn(tasksApi, "complete").mockResolvedValue(done);
+  const finish = held();
+  await setDate("a", "Do", "2027-03-01");
+  await act(async () => {
+    fireEvent.click(screen.getByRole("checkbox", { name: "Complete “b”" }));
+  });
+  view.mockResolvedValue(viewData([a, c]));
+
+  await finish([a, b, c]); // read before b was completed
+  expect(layout()).toEqual(["a", "c"]);
+});
+
+test("clearing a date from the keyboard keeps focus in the editor", async () => {
+  await show("inbox", [task(1, "Book MOT", both)]);
+  open("Book MOT");
+  const clear = screen.getByRole("button", { name: "Clear Do date" });
+  act(() => clear.focus());
+  fireEvent.click(clear);
+  expect(document.activeElement).toBe(field("Do"));
+});
+
+test("a task reopened after its date changed moves to its new place", async () => {
+  await show("upcoming", threeSoon());
+  const done = task(2, "b", { due_at: day2, status: "done" });
+  vi.spyOn(tasksApi, "complete").mockResolvedValue(done);
+  await pressOn("b", "c");
+  editReturns({ ...done, due_at: later });
+  await setDate("b", "Due", later);
+  expect(layout()).toEqual(["# Tomorrow", "a", "b", "# Wed 3 Mar", "c"]);
+
+  const reopened = task(2, "b", { due_at: later, dates: dates({ upcoming_on: later }) });
+  vi.spyOn(tasksApi, "reopen").mockResolvedValue(reopened);
+  view.mockResolvedValue(viewData([soon(1, "a", day2), soon(3, "c", day3), reopened]));
+  await press("o");
+  expect(layout()).toEqual(["# Tomorrow", "a", "# Wed 3 Mar", "c", "# Mon 8 Mar", "b"]);
+  expect(selectedTitle()).toBe("b");
+});

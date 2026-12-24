@@ -57,14 +57,41 @@ export function ViewPage({
   // undoing is true while an undo or redo is waiting for the server.
   const undoing = useRef(false);
 
-  const updateTasks = useCallback((tasks: Task[]) => {
+  // edits counts changes to the tasks shown, so load can tell if one happened
+  // while it was waiting.
+  const edits = useRef(0);
+  // editing is editingId without waiting for a render, like latest.
+  const editing = useRef<number | null>(null);
+  // misplaced holds done and dropped tasks whose dates changed while they were
+  // still shown. Reopened, they no longer go where they are.
+  const misplaced = useRef(new Set<number>());
+
+  function updateTasks(tasks: Task[]) {
+    edits.current += 1;
     latest.current = tasks;
     setTasks(tasks);
-  }, []);
+  }
+
+  function edit(id: number | null) {
+    editing.current = id;
+    setEditingId(id);
+  }
+
+  // load fetches the view, again if a task changed while it was waiting, as the
+  // answer could be from before the change.
+  const load = useCallback(async () => {
+    for (;;) {
+      const before = edits.current;
+      const data = await tasksApi.view(view.id);
+      if (edits.current === before) return data;
+    }
+  }, [view.id]);
 
   const show = useCallback(
     (data: ViewData) => {
-      updateTasks(data.tasks);
+      latest.current = data.tasks;
+      misplaced.current.clear();
+      setTasks(data.tasks);
       setToday(data.today);
       setDays(
         new Map(
@@ -75,18 +102,19 @@ export function ViewPage({
         ),
       );
     },
-    [view, updateTasks],
+    [view],
   );
 
   useEffect(() => {
-    tasksApi.view(view.id).then(
+    load().then(
       (data) => show(data),
       (err: unknown) => setError(errorMessage(err)),
     );
-  }, [view.id, show]);
+  }, [load, show]);
 
-  // newDay is true once the server's day has moved on from the one shown.
-  const [newDay, setNewDay] = useState(false);
+  // stale is true when the view should reload once no editor is open: when the
+  // server's day has moved on, or a reload was held back.
+  const [stale, setStale] = useState(false);
 
   // Coming back to the tab checks for a new day. On the same day the view stays
   // as it is, so tasks just completed don't vanish. With no connection there's
@@ -94,7 +122,7 @@ export function ViewPage({
   const checkDay = useEffectEvent(() => {
     if (document.visibilityState !== "visible" || !today) return;
     tasksApi.view(view.id).then(
-      (data) => setNewDay(data.today !== today),
+      (data) => data.today !== today && setStale(true),
       () => undefined,
     );
   });
@@ -108,17 +136,22 @@ export function ViewPage({
     };
   }, []);
 
-  // A new day reloads the view, but not under an open editor.
+  // Opening an editor before the reload arrives cancels it, and closing the
+  // editor starts it again. After a failure, the next visit to the tab checks
+  // for a new day again.
   useEffect(() => {
-    if (!newDay || editingId !== null) return;
-    tasksApi.view(view.id).then(
-      (data) => {
-        show(data);
-        setNewDay(false);
-      },
-      (err: unknown) => setError(errorMessage(err)),
-    );
-  }, [newDay, editingId, view.id, show]);
+    if (!stale || editingId !== null) return;
+    let cancelled = false;
+    load()
+      .then(
+        (data) => !cancelled && show(data),
+        (err: unknown) => !cancelled && setError(errorMessage(err)),
+      )
+      .finally(() => !cancelled && setStale(false));
+    return () => {
+      cancelled = true;
+    };
+  }, [stale, editingId, load, show]);
 
   // Move the selection by step, starting from the top if nothing is selected.
   function move(step: number) {
@@ -161,7 +194,7 @@ export function ViewPage({
       ...moveKeys,
       ...goKeys,
       "?": () => onShowShortcuts?.(),
-      Enter: () => selected && setEditingId(selected.id),
+      Enter: () => selected && edit(selected.id),
       Escape: () => setSelectedId(null),
     },
     { enabled: shortcutsEnabled },
@@ -240,7 +273,7 @@ export function ViewPage({
   // task now belongs here but isn't shown, as after undoing a move, or undoing
   // a reopen once the task has left Completed, the view reloads to put it in
   // its place, and it's selected. A status change leaves the task in place
-  // until the next load.
+  // until the next load, unless its dates changed while it was done or dropped.
   function place(task: Task) {
     const before = latest.current;
     const shown = before.some((t) => t.id === task.id);
@@ -251,14 +284,9 @@ export function ViewPage({
       selectNeighbour(task.id, before, after);
     } else if (shown) {
       replace(task);
+      if (task.status === "open" && misplaced.current.has(task.id)) void reload(task);
     } else if (belongsHere(task)) {
-      tasksApi.view(view.id).then(
-        (data) => {
-          show(data);
-          setSelectedId(task.id);
-        },
-        (err: unknown) => setError(errorMessage(err)),
-      );
+      void reload(task, { select: true });
     }
   }
 
@@ -274,24 +302,35 @@ export function ViewPage({
 
   // save sends an edit and returns the saved task. A new date can move an open
   // task or take it out of the view, so the view reloads. Dates don't affect
-  // where a done or dropped task is.
+  // where a done or dropped task is, until it's reopened.
   async function save(task: Task, changes: TaskChanges): Promise<Task> {
     const saved = await tasksApi.edit(task.id, changes);
     replace(saved);
     const dated = changes.do_at !== undefined || changes.due_at !== undefined;
-    if (dated && saved.status === "open" && !view.closed) await reloadAfter(saved);
+    if (dated && !view.closed) {
+      if (saved.status === "open") await reload(saved);
+      else misplaced.current.add(saved.id);
+    }
     return saved;
   }
 
-  // reloadAfter reloads the view after a task's date changed. The task is saved
-  // by now, so a failure is the page's error, not the editor's.
-  async function reloadAfter(task: Task) {
+  // reload fetches the view to put a changed task in its place, or take it out.
+  // The selection stays on the task, or goes to it with select. While another
+  // task is being edited, the reload is held back until that's closed. The
+  // change is already saved, so a failure is the page's error.
+  async function reload(task: Task, { select = false } = {}) {
     try {
-      const data = await tasksApi.view(view.id);
+      const data = await load();
+      if (editing.current !== null && editing.current !== task.id) {
+        setStale(true);
+        return;
+      }
       const before = latest.current;
       show(data);
       if (!data.tasks.some((t) => t.id === task.id)) {
         selectNeighbour(task.id, before, data.tasks);
+      } else if (select) {
+        setSelectedId(task.id);
       }
     } catch (err) {
       setError(errorMessage(err));
@@ -365,10 +404,10 @@ export function ViewPage({
                     onMove={(task, list) => void change(task, (id) => tasksApi.move(id, list))}
                     onDrop={(task) => void change(task, tasksApi.drop)}
                     onReopen={(task) => void change(task, tasksApi.reopen)}
-                    onOpen={() => setEditingId(task.id)}
+                    onOpen={() => edit(task.id)}
                     onSave={(changes) => save(task, changes)}
                     // Another task may have been opened while this one was saving.
-                    onClose={() => setEditingId((id) => (id === task.id ? null : id))}
+                    onClose={() => editing.current === task.id && edit(null)}
                   />
                 ))}
               </ul>
