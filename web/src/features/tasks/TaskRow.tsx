@@ -1,12 +1,16 @@
 import { useEffect, useRef, useState, type FocusEvent, type KeyboardEvent } from "react";
 import { errorMessage } from "../../api/client";
-import type { List, Task } from "../../api/tasks";
+import type { List, Task, TaskChanges } from "../../api/tasks";
 import { SWIPE_THRESHOLD, useSwipe } from "../../hooks/useSwipe";
 import { Checkbox } from "../../components/Checkbox";
 import { TickIcon } from "../../components/icons";
+import { DateField } from "./DateField";
+import { DateNotes } from "./DateNotes";
 
 type Props = {
   task: Task;
+  // today is the day the view is for.
+  today: string;
   selected: boolean;
   editing: boolean;
   // listLabel names the task's list, in views that mix lists.
@@ -19,7 +23,7 @@ type Props = {
   onDrop: () => void;
   onReopen: () => void;
   onOpen: () => void;
-  onSave: (changes: { title: string; description: string }) => Promise<void>;
+  onSave: (changes: TaskChanges) => Promise<void>;
   onClose: () => void;
 };
 
@@ -28,6 +32,7 @@ type Props = {
 // does: complete an open task, or reopen or restore a done or dropped one.
 export function TaskRow({
   task,
+  today,
   selected,
   editing,
   listLabel,
@@ -86,11 +91,12 @@ export function TaskRow({
         style={{ transform: `translateX(${offset}px)` }}
       >
         <Checkbox status={task.status} title={task.title} onToggle={onToggle} />
-        <span
-          className={`min-w-0 flex-1 truncate text-[15px] transition-colors ${titleStyles[task.status]}`}
-        >
-          {task.title}
-        </span>
+        <div className="min-w-0 flex-1">
+          <p className={`truncate text-[15px] transition-colors ${titleStyles[task.status]}`}>
+            {task.title}
+          </p>
+          <DateNotes task={task} today={today} />
+        </div>
         {listLabel && <span className="shrink-0 text-xs text-muted">{listLabel}</span>}
       </div>
     </li>
@@ -118,15 +124,35 @@ function TaskEditor({
 }: EditorProps) {
   const [title, setTitle] = useState(task.title);
   const [description, setDescription] = useState(task.description);
+  const [doAt, setDoAt] = useState(task.do_at ?? "");
+  const [dueAt, setDueAt] = useState(task.due_at ?? "");
+  const doRef = useRef<HTMLInputElement>(null);
+  const dueRef = useRef<HTMLInputElement>(null);
   const [error, setError] = useState("");
 
-  const changed = title !== task.title || description !== task.description;
+  // changes returns what to save, or null if nothing changed. Dates are only
+  // included when they've changed. The browser gives a half-typed date no value
+  // but flags it, so it isn't mistaken for a cleared one.
+  function changes(): TaskChanges | null {
+    const dates: TaskChanges = {};
+    if (!doRef.current?.validity.badInput && doAt !== (task.do_at ?? "")) {
+      dates.do_at = doAt || null;
+    }
+    if (!dueRef.current?.validity.badInput && dueAt !== (task.due_at ?? "")) {
+      dates.due_at = dueAt || null;
+    }
+    const changed =
+      title !== task.title || description !== task.description || Object.keys(dates).length > 0;
+    return changed ? { title, description, ...dates } : null;
+  }
 
   // persist saves any changes. If the server rejects them, it keeps the card
   // open on the saved title, so nothing is lost silently, and returns false.
   async function persist(): Promise<boolean> {
+    const toSave = changes();
+    if (!toSave) return true;
     try {
-      await onSave({ title, description });
+      await onSave(toSave);
       return true;
     } catch (err) {
       setTitle(task.title);
@@ -136,12 +162,12 @@ function TaskEditor({
   }
 
   async function save() {
-    if (!changed || (await persist())) onClose();
+    if (!changes() || (await persist())) onClose();
   }
 
   // act saves any changes, closes the card, then runs a button's action.
   async function act(action: () => void) {
-    if (changed && !(await persist())) return;
+    if (changes() && !(await persist())) return;
     onClose();
     action();
   }
@@ -186,6 +212,10 @@ function TaskEditor({
         onChange={(e) => setDescription(e.target.value)}
         className="mt-2 w-full resize-none bg-transparent pl-7.5 text-sm text-ink/80 outline-none placeholder:text-muted"
       />
+      <div className="mt-2 flex flex-wrap gap-x-4 gap-y-2 pl-7.5">
+        <DateField label="Do" value={doAt} onChange={setDoAt} ref={doRef} />
+        <DateField label="Due" value={dueAt} onChange={setDueAt} ref={dueRef} />
+      </div>
       {error && (
         <p role="alert" className="pl-7.5 text-sm text-red-600">
           {error}
