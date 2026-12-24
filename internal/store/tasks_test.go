@@ -12,6 +12,9 @@ import (
 	"github.com/parradam/attrape/internal/domain"
 )
 
+// today is Monday 1 March 2027, as in the 001d spec.
+const today = domain.Date("2027-03-01")
+
 var t0 = time.Date(2026, 10, 24, 9, 0, 0, 0, time.UTC)
 
 func openTest(t *testing.T) *Store {
@@ -145,13 +148,13 @@ func TestListOpen(t *testing.T) {
 	create(t, s, "someday", t0, moveTo(domain.ListSomeday))
 	create(t, s, "inbox third", t0.Add(3*time.Minute), nil)
 
-	tasks, err := s.ListOpen(ctx, domain.ListInbox)
+	tasks, err := s.ListOpen(ctx, domain.ListInbox, today)
 	assertTitles(t, "inbox", tasks, err, "inbox first", "inbox second", "inbox third")
-	tasks, err = s.ListOpen(ctx, domain.ListNext)
+	tasks, err = s.ListOpen(ctx, domain.ListNext, today)
 	assertTitles(t, "next", tasks, err, "next")
-	tasks, err = s.ListOpen(ctx, domain.ListWaiting)
+	tasks, err = s.ListOpen(ctx, domain.ListWaiting, today)
 	assertTitles(t, "waiting", tasks, err, "waiting")
-	tasks, err = s.ListOpen(ctx, domain.ListSomeday)
+	tasks, err = s.ListOpen(ctx, domain.ListSomeday, today)
 	assertTitles(t, "someday", tasks, err, "someday")
 }
 
@@ -230,7 +233,7 @@ func TestEveryTaskInOneView(t *testing.T) {
 		}
 	}
 	for _, l := range lists {
-		count(s.ListOpen(ctx, l))
+		count(s.ListOpen(ctx, l, today))
 	}
 	count(s.ListCompleted(ctx))
 	count(s.ListDropped(ctx))
@@ -246,7 +249,7 @@ func TestListsEmpty(t *testing.T) {
 	s := openTest(t)
 	ctx := context.Background()
 
-	tasks, err := s.ListOpen(ctx, domain.ListInbox)
+	tasks, err := s.ListOpen(ctx, domain.ListInbox, today)
 	assertTitles(t, "inbox", tasks, err)
 	tasks, err = s.ListCompleted(ctx)
 	assertTitles(t, "completed", tasks, err)
@@ -290,4 +293,52 @@ func TestDatesRoundTrip(t *testing.T) {
 			check("updated", other.ID)
 		})
 	}
+}
+
+func withDates(l domain.List, do, due domain.Date) func(*domain.Task) {
+	return func(t *domain.Task) {
+		t.List = l
+		if do != "" {
+			t.DoAt = &do
+		}
+		if due != "" {
+			t.DueAt = &due
+		}
+	}
+}
+
+func TestOpenOrderByDoDate(t *testing.T) {
+	for _, l := range []domain.List{domain.ListInbox, domain.ListNext, domain.ListWaiting, domain.ListSomeday} {
+		t.Run(string(l), func(t *testing.T) {
+			s := openTest(t)
+			ctx := context.Background()
+			create(t, s, "next week", t0, withDates(l, "2027-03-08", ""))
+			create(t, s, "tomorrow", t0, withDates(l, "2027-03-02", ""))
+			create(t, s, "none, newer", t0.Add(2*time.Minute), withDates(l, "", "2027-03-01"))
+			create(t, s, "none, older", t0.Add(time.Minute), withDates(l, "", ""))
+			create(t, s, "today", t0, withDates(l, "2027-03-01", ""))
+			create(t, s, "yesterday", t0, withDates(l, "2027-02-28", ""))
+
+			tasks, err := s.ListOpen(ctx, l, today)
+			assertTitles(t, "today", tasks, err,
+				"yesterday", "today", "none, older", "none, newer", "tomorrow", "next week")
+			tasks, err = s.ListOpen(ctx, l, "2027-03-02")
+			assertTitles(t, "a day later", tasks, err,
+				"yesterday", "today", "tomorrow", "none, older", "none, newer", "next week")
+		})
+	}
+}
+
+func TestListDated(t *testing.T) {
+	s := openTest(t)
+	create(t, s, "do", t0, withDates(domain.ListNext, "2027-03-08", ""))
+	create(t, s, "due", t0, withDates(domain.ListInbox, "", "2027-03-08"))
+	create(t, s, "no dates", t0, nil)
+	create(t, s, "done", t0, func(t *domain.Task) {
+		withDates(domain.ListNext, "2027-03-08", "")(t)
+		t.Complete(t0)
+	})
+	tasks, err := s.ListDated(context.Background())
+	slices.SortFunc(tasks, func(a, b domain.Task) int { return int(a.ID - b.ID) })
+	assertTitles(t, "dated", tasks, err, "do", "due")
 }

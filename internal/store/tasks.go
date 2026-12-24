@@ -18,10 +18,11 @@ const timeLayout = "2006-01-02T15:04:05.000000Z"
 const taskColumns = `id, title, description, status, list, project_id, area_id,
 	do_at, due_at, completed_at, dropped_at, created_at, updated_at`
 
-// taskOrder is the standard task ordering: soonest do_at first, then
-// undated tasks oldest first. Every view of open tasks uses it; Completed and
-// Dropped show the newest first instead.
-const taskOrder = `do_at IS NULL, do_at, created_at, id`
+// taskOrder is the order of open tasks in a list: those whose Do date has
+// arrived, then those with no Do date, then those with a future one. Within
+// each, the soonest Do date is first, then the oldest task. Its parameter is
+// today. Completed and Dropped show the newest first instead.
+const taskOrder = `CASE WHEN do_at <= ? THEN 0 WHEN do_at IS NULL THEN 1 ELSE 2 END, do_at, created_at, id`
 
 // CreateTask inserts t and sets its ID.
 func (s *Store) CreateTask(ctx context.Context, t *domain.Task) error {
@@ -69,9 +70,15 @@ func (s *Store) UpdateTask(ctx context.Context, t domain.Task) error {
 }
 
 // ListOpen returns the open tasks in list: the Inbox, Next Actions, Waiting
-// or Someday view.
-func (s *Store) ListOpen(ctx context.Context, list domain.List) ([]domain.Task, error) {
-	return s.listTasks(ctx, `status = 'open' AND list = ?`, taskOrder, list)
+// or Someday view, as it is on the day today.
+func (s *Store) ListOpen(ctx context.Context, list domain.List, today domain.Date) ([]domain.Task, error) {
+	return s.listTasks(ctx, `status = 'open' AND list = ?`, taskOrder, list, today)
+}
+
+// ListDated returns the open tasks that have a Do or Due date, in no useful
+// order. domain.Today and domain.Upcoming pick and sort the ones they show.
+func (s *Store) ListDated(ctx context.Context) ([]domain.Task, error) {
+	return s.listTasks(ctx, `status = 'open' AND (do_at IS NOT NULL OR due_at IS NOT NULL)`, `id`)
 }
 
 // ListCompleted returns done tasks, most recently completed first.

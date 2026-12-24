@@ -18,11 +18,14 @@ const maxBodyBytes = 1 << 20
 
 type api struct {
 	store *store.Store
+	loc   *time.Location
+	now   func() time.Time
 }
 
-// New returns the application's HTTP handler. static is the built web app.
-func New(st *store.Store, static fs.FS) http.Handler {
-	a := &api{store: st}
+// New returns the application's HTTP handler. static is the built web app, loc
+// decides when a day starts and ends, and now is the clock.
+func New(st *store.Store, static fs.FS, loc *time.Location, now func() time.Time) http.Handler {
+	a := &api{store: st, loc: loc, now: now}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", health)
@@ -43,14 +46,41 @@ func health(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 }
 
-// listView returns the tasks in a view: one of the four lists, or Completed
-// or Dropped.
+// taskResponse is a task as the API sends it, with what its dates mean today.
+type taskResponse struct {
+	domain.Task
+	Dates domain.Dates `json:"dates"`
+}
+
+func (a *api) response(t domain.Task, today domain.Date) taskResponse {
+	return taskResponse{t, t.DatesOn(today, a.loc)}
+}
+
+func (a *api) today() domain.Date {
+	return domain.DateOf(a.now(), a.loc)
+}
+
+// viewResponse is a view's tasks and the day they were worked out for.
+type viewResponse struct {
+	Today domain.Date    `json:"today"`
+	Tasks []taskResponse `json:"tasks"`
+}
+
+// listView returns the tasks in a view: one of the lists, Today, Upcoming,
+// Completed or Dropped.
 func (a *api) listView(w http.ResponseWriter, r *http.Request) {
 	var (
 		tasks []domain.Task
 		err   error
+		today = a.today()
 	)
 	switch view := r.PathValue("view"); view {
+	case "today":
+		tasks, err = a.store.ListDated(r.Context())
+		tasks = domain.Today(tasks, today)
+	case "upcoming":
+		tasks, err = a.store.ListDated(r.Context())
+		tasks = domain.Upcoming(tasks, today)
 	case "completed":
 		tasks, err = a.store.ListCompleted(r.Context())
 	case "dropped":
@@ -61,13 +91,17 @@ func (a *api) listView(w http.ResponseWriter, r *http.Request) {
 			writeError(w, store.ErrNotFound)
 			return
 		}
-		tasks, err = a.store.ListOpen(r.Context(), list)
+		tasks, err = a.store.ListOpen(r.Context(), list, today)
 	}
 	if err != nil {
 		writeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, tasks)
+	res := viewResponse{Today: today, Tasks: make([]taskResponse, len(tasks))}
+	for i, t := range tasks {
+		res.Tasks[i] = a.response(t, today)
+	}
+	writeJSON(w, http.StatusOK, res)
 }
 
 func (a *api) createTask(w http.ResponseWriter, r *http.Request) {
@@ -79,7 +113,7 @@ func (a *api) createTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	task, err := domain.NewTask(req.Title, req.Description, time.Now())
+	task, err := domain.NewTask(req.Title, req.Description, a.now())
 	if err != nil {
 		writeError(w, err)
 		return
@@ -88,13 +122,28 @@ func (a *api) createTask(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, task)
+	writeJSON(w, http.StatusCreated, a.response(task, a.today()))
 }
 
+// optionalDate is a date in a request that can be absent, null or a day.
+type optionalDate struct {
+	set   bool
+	value *domain.Date
+}
+
+func (o *optionalDate) UnmarshalJSON(b []byte) error {
+	o.set = true
+	return json.Unmarshal(b, &o.value)
+}
+
+// editTask changes the fields it's sent and keeps the rest. A null date clears
+// it.
 func (a *api) editTask(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Title       *string `json:"title"`
-		Description *string `json:"description"`
+		Title       *string      `json:"title"`
+		Description *string      `json:"description"`
+		DoAt        optionalDate `json:"do_at"`
+		DueAt       optionalDate `json:"due_at"`
 	}
 	if !decode(w, r, &req) {
 		return
@@ -108,20 +157,27 @@ func (a *api) editTask(w http.ResponseWriter, r *http.Request) {
 		if req.Description != nil {
 			description = *req.Description
 		}
-		return t.Edit(title, description, t.DoAt, t.DueAt, time.Now())
+		doAt, dueAt := t.DoAt, t.DueAt
+		if req.DoAt.set {
+			doAt = req.DoAt.value
+		}
+		if req.DueAt.set {
+			dueAt = req.DueAt.value
+		}
+		return t.Edit(title, description, doAt, dueAt, a.now())
 	})
 }
 
 func (a *api) completeTask(w http.ResponseWriter, r *http.Request) {
 	a.updateTask(w, r, func(t *domain.Task) error {
-		t.Complete(time.Now())
+		t.Complete(a.now())
 		return nil
 	})
 }
 
 func (a *api) dropTask(w http.ResponseWriter, r *http.Request) {
 	a.updateTask(w, r, func(t *domain.Task) error {
-		t.Drop(time.Now())
+		t.Drop(a.now())
 		return nil
 	})
 }
@@ -135,14 +191,14 @@ func (a *api) moveTask(w http.ResponseWriter, r *http.Request) {
 	}
 
 	a.updateTask(w, r, func(t *domain.Task) error {
-		return t.Move(req.List, time.Now())
+		return t.Move(req.List, a.now())
 	})
 }
 
 // reopenTask reopens a done task or restores a dropped one.
 func (a *api) reopenTask(w http.ResponseWriter, r *http.Request) {
 	a.updateTask(w, r, func(t *domain.Task) error {
-		t.Reopen(time.Now())
+		t.Reopen(a.now())
 		return nil
 	})
 }
@@ -182,12 +238,16 @@ func (a *api) updateTask(w http.ResponseWriter, r *http.Request, change func(*do
 		writeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, task)
+	writeJSON(w, http.StatusOK, a.response(task, a.today()))
 }
 
 func decode(w http.ResponseWriter, r *http.Request, v any) bool {
 	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
 	if err := json.NewDecoder(r.Body).Decode(v); err != nil {
+		if errors.Is(err, domain.ErrInvalidDate) {
+			writeError(w, err)
+			return false
+		}
 		writeJSON(w, http.StatusBadRequest, errorBody{"invalid JSON body"})
 		return false
 	}
@@ -204,6 +264,9 @@ func writeError(w http.ResponseWriter, err error) {
 	case errors.Is(err, domain.ErrTitleRequired), errors.Is(err, domain.ErrInvalidList),
 		errors.Is(err, domain.ErrInvalidState):
 		writeJSON(w, http.StatusBadRequest, errorBody{err.Error()})
+	case errors.Is(err, domain.ErrInvalidDate):
+		// JSON decoding wraps this one in details that mean nothing to a user.
+		writeJSON(w, http.StatusBadRequest, errorBody{domain.ErrInvalidDate.Error()})
 	case errors.Is(err, domain.ErrChanged):
 		writeJSON(w, http.StatusConflict, errorBody{err.Error()})
 	case errors.Is(err, store.ErrNotFound):

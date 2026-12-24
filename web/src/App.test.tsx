@@ -2,12 +2,12 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { act } from "react";
 import { tasksApi } from "./api/tasks";
-import { task } from "./test/task";
+import { task, viewData } from "./test/task";
 import App from "./App";
 
 beforeEach(() => {
   vi.spyOn(tasksApi, "view").mockImplementation((view) =>
-    Promise.resolve([task(1, `A task in ${view}`)]),
+    Promise.resolve(viewData([task(1, `A task in ${view}`)])),
   );
 });
 
@@ -135,7 +135,7 @@ function changeView(name: string) {
 
 test("u undoes a change made in another view, staying in the current one", async () => {
   vi.mocked(tasksApi.view).mockImplementation((view) =>
-    Promise.resolve([task(view === "inbox" ? 1 : 2, `A task in ${view}`)]),
+    Promise.resolve(viewData([task(view === "inbox" ? 1 : 2, `A task in ${view}`)])),
   );
   vi.spyOn(tasksApi, "move").mockResolvedValue(task(1, "A task in inbox", { list: "next" }));
   const revert = vi
@@ -258,7 +258,7 @@ test.each([
     });
     let listed = [gone];
     vi.mocked(tasksApi.view).mockImplementation((v) =>
-      Promise.resolve(v === view ? listed : [task(2, `A task in ${v}`)]),
+      Promise.resolve(viewData(v === view ? listed : [task(2, `A task in ${v}`)])),
     );
     vi.spyOn(tasksApi, "reopen").mockResolvedValue({ ...gone, status: "open", completed_at: null });
     vi.spyOn(tasksApi, "revert").mockResolvedValue(gone);
