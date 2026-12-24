@@ -21,11 +21,12 @@ type Props = {
   onToggle: () => void;
   // lists are the lists an open task can be moved to, for the card's buttons.
   lists: { list: List; title: string }[];
-  onMove: (list: List) => void;
-  onDrop: () => void;
-  onReopen: () => void;
+  // onMove, onDrop and onReopen get the task as it was last saved.
+  onMove: (task: Task, list: List) => void;
+  onDrop: (task: Task) => void;
+  onReopen: (task: Task) => void;
   onOpen: () => void;
-  onSave: (changes: TaskChanges) => Promise<void>;
+  onSave: (changes: TaskChanges) => Promise<Task>;
   onClose: () => void;
 };
 
@@ -149,30 +150,32 @@ function TaskEditor({
     return changed ? { title, description, ...dates } : null;
   }
 
-  // persist saves any changes. If the server rejects them, it keeps the card
-  // open on the saved title, so nothing is lost silently, and returns false.
-  async function persist(): Promise<boolean> {
-    const toSave = changes();
-    if (!toSave) return true;
+  // persist saves any changes and returns the saved task. If the server rejects
+  // them, it keeps the card open on the saved title, so nothing is lost
+  // silently, and returns null.
+  async function persist(changes: TaskChanges): Promise<Task | null> {
     try {
-      await onSave(toSave);
-      return true;
+      return await onSave(changes);
     } catch (err) {
       setTitle(task.title);
       setError(errorMessage(err));
-      return false;
+      return null;
     }
   }
 
   async function save() {
-    if (!changes() || (await persist())) onClose();
+    const toSave = changes();
+    if (!toSave || (await persist(toSave))) onClose();
   }
 
-  // act saves any changes, closes the card, then runs a button's action.
-  async function act(action: () => void) {
-    if (changes() && !(await persist())) return;
+  // act saves any changes, closes the card, then runs a button's action on the
+  // saved task.
+  async function act(action: (task: Task) => void) {
+    const toSave = changes();
+    const saved = toSave ? await persist(toSave) : task;
+    if (!saved) return;
     onClose();
-    action();
+    action(saved);
   }
 
   function onBlur(e: FocusEvent) {
@@ -236,7 +239,7 @@ function TaskEditor({
                 <ActionButton
                   key={list}
                   pressed={task.list === list}
-                  onClick={() => void act(() => onMove(list))}
+                  onClick={() => void act((saved) => onMove(saved, list))}
                 >
                   {title}
                 </ActionButton>
