@@ -87,7 +87,7 @@ func TestEdit(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			task, _ := NewTask("Buy milk", "notes", t0)
-			err := task.Edit(tt.title, "new notes", t1)
+			err := task.Edit(tt.title, "new notes", nil, nil, t1)
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("err = %v, want %v", err, tt.wantErr)
 			}
@@ -202,7 +202,7 @@ func TestEditFrozenTask(t *testing.T) {
 		t.Run(string(status), func(t *testing.T) {
 			task, _ := NewTask("Buy milk", "", t0)
 			task.Status = status
-			if err := task.Edit("Buy oat milk", "", t1); err != nil {
+			if err := task.Edit("Buy oat milk", "", nil, nil, t1); err != nil {
 				t.Fatal(err)
 			}
 			if task.Title != "Buy oat milk" || task.Status != status {
@@ -318,7 +318,7 @@ func TestRevertKeepsLaterEdit(t *testing.T) {
 	from := State{Status: StatusDropped, List: ListNext, UpdatedAt: t1}
 	to := State{Status: StatusOpen, List: ListNext, UpdatedAt: t0}
 	task := Task{Title: "Buy milk", Status: from.Status, List: from.List, UpdatedAt: from.UpdatedAt}
-	if err := task.Edit("Buy oat milk", "", t2); err != nil {
+	if err := task.Edit("Buy oat milk", "", nil, nil, t2); err != nil {
 		t.Fatal(err)
 	}
 

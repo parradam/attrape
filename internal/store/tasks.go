@@ -28,7 +28,7 @@ func (s *Store) CreateTask(ctx context.Context, t *domain.Task) error {
 	res, err := s.db.ExecContext(ctx, `INSERT INTO tasks (title, description, status, list, project_id, area_id,
 		do_at, due_at, completed_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		t.Title, t.Description, t.Status, t.List, t.ProjectID, t.AreaID,
-		formatTimePtr(t.DoAt), formatTimePtr(t.DueAt), formatTimePtr(t.CompletedAt),
+		t.DoAt, t.DueAt, formatTimePtr(t.CompletedAt),
 		formatTime(t.CreatedAt), formatTime(t.UpdatedAt))
 	if err != nil {
 		return err
@@ -53,7 +53,7 @@ func (s *Store) UpdateTask(ctx context.Context, t domain.Task) error {
 		project_id = ?, area_id = ?, do_at = ?, due_at = ?, completed_at = ?, created_at = ?, updated_at = ?
 		WHERE id = ?`,
 		t.Title, t.Description, t.Status, t.List, t.ProjectID, t.AreaID,
-		formatTimePtr(t.DoAt), formatTimePtr(t.DueAt), formatTimePtr(t.CompletedAt),
+		t.DoAt, t.DueAt, formatTimePtr(t.CompletedAt),
 		formatTime(t.CreatedAt), formatTime(t.UpdatedAt), t.ID)
 	if err != nil {
 		return err
@@ -110,21 +110,17 @@ type scanner interface {
 
 func scanTask(row scanner) (domain.Task, error) {
 	var (
-		t                        domain.Task
-		doAt, dueAt, completedAt sql.NullString
-		createdAt, updatedAt     string
+		t                    domain.Task
+		completedAt          sql.NullString
+		createdAt, updatedAt string
 	)
 	err := row.Scan(&t.ID, &t.Title, &t.Description, &t.Status, &t.List, &t.ProjectID, &t.AreaID,
-		&doAt, &dueAt, &completedAt, &createdAt, &updatedAt)
+		&t.DoAt, &t.DueAt, &completedAt, &createdAt, &updatedAt)
 	if err != nil {
 		return domain.Task{}, err
 	}
 
 	var errs []error
-	t.DoAt, err = parseTimePtr(doAt)
-	errs = append(errs, err)
-	t.DueAt, err = parseTimePtr(dueAt)
-	errs = append(errs, err)
 	t.CompletedAt, err = parseTimePtr(completedAt)
 	errs = append(errs, err)
 	t.CreatedAt, err = parseTime(createdAt)

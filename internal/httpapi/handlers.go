@@ -108,7 +108,7 @@ func (a *api) editTask(w http.ResponseWriter, r *http.Request) {
 		if req.Description != nil {
 			description = *req.Description
 		}
-		return t.Edit(title, description, time.Now())
+		return t.Edit(title, description, t.DoAt, t.DueAt, time.Now())
 	})
 }
 
