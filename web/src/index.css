@@ -10,6 +10,11 @@
   --color-accent-soft: #e3eefe;
   --color-ink: #1d1d1f;
   --color-muted: #8a8a8e;
+  /* Small date notes, each at least 4.5:1 on white and on a selected row. */
+  --color-note: #65656a;
+  --color-today: #1a5fcf;
+  --color-warning: #9a5700;
+  --color-overdue: #c4201d;
   --color-line: #e5e5ea;
   --color-surface: #ffffff;
   --color-canvas: #ffffff;

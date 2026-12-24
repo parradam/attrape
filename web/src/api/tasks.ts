@@ -59,12 +59,15 @@ export function stateOf({ status, list, completed_at, dropped_at, updated_at }: 
   return { status, list, completed_at, dropped_at, updated_at };
 }
 
+// TaskChanges is an edit: fields left out keep their value, and a null date
+// clears it.
+export type TaskChanges = Partial<Pick<Task, "title" | "description" | "do_at" | "due_at">>;
+
 export const tasksApi = {
   view: (view: ViewName) => request<ViewData>("GET", `/api/views/${view}`),
   create: (title: string, description: string) =>
     request<Task>("POST", "/api/tasks", { title, description }),
-  edit: (id: number, changes: { title?: string; description?: string }) =>
-    request<Task>("PATCH", `/api/tasks/${id}`, changes),
+  edit: (id: number, changes: TaskChanges) => request<Task>("PATCH", `/api/tasks/${id}`, changes),
   complete: (id: number) => request<Task>("POST", `/api/tasks/${id}/complete`),
   drop: (id: number) => request<Task>("POST", `/api/tasks/${id}/drop`),
   // reopen reopens a done task or restores a dropped one.

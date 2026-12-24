@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { errorMessage } from "../../api/client";
-import { tasksApi, type Task } from "../../api/tasks";
+import { tasksApi, type Task, type TaskChanges, type ViewData } from "../../api/tasks";
 import { useShortcuts } from "../../hooks/useShortcuts";
 import { AddButton } from "../../components/AddButton";
 import { Toast } from "../../components/Toast";
@@ -35,6 +35,8 @@ export function ViewPage({
   onShowShortcuts,
 }: Props) {
   const [tasks, setTasks] = useState<Task[] | null>(null);
+  // today is the day the tasks were loaded for.
+  const [today, setToday] = useState("");
   const [error, setError] = useState("");
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [editingId, setEditingId] = useState<number | null>(null);
@@ -48,9 +50,14 @@ export function ViewPage({
   // undoing is true while an undo or redo is waiting for the server.
   const undoing = useRef(false);
 
+  function show(data: ViewData) {
+    setTasks(data.tasks);
+    setToday(data.today);
+  }
+
   useEffect(() => {
     tasksApi.view(view.id).then(
-      (data) => setTasks(data.tasks),
+      (data) => show(data),
       (err: unknown) => setError(errorMessage(err)),
     );
   }, [view.id]);
@@ -183,7 +190,7 @@ export function ViewPage({
     } else if (belongsHere(task)) {
       tasksApi.view(view.id).then(
         (data) => {
-          setTasks(data.tasks);
+          show(data);
           setSelectedId(task.id);
         },
         (err: unknown) => setError(errorMessage(err)),
@@ -191,7 +198,7 @@ export function ViewPage({
     }
   }
 
-  async function save(task: Task, changes: { title: string; description: string }) {
+  async function save(task: Task, changes: TaskChanges) {
     replace(await tasksApi.edit(task.id, changes));
   }
 
@@ -222,6 +229,7 @@ export function ViewPage({
             <TaskRow
               key={task.id}
               task={task}
+              today={today}
               selected={selectedId === task.id}
               editing={editingId === task.id}
               listLabel={view.list ? undefined : viewById[task.list].title}
