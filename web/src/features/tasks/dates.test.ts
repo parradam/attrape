@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { dates, task } from "../../test/task";
-import { doNote, dueNote, formatDay } from "./dates";
+import { dayHeading, doNote, dueNote, formatDay } from "./dates";
 
 const today = "2027-03-01"; // a Monday
 
@@ -26,6 +26,19 @@ describe.each([
   ])("%s is %s", (day, want) => {
     vi.stubEnv("TZ", timezone);
     expect(formatDay(day, today)).toBe(want);
+  });
+
+  test.each([
+    ["2027-03-01", "Today"],
+    ["2027-03-02", "Tomorrow"],
+    ["2027-02-28", "Yesterday"],
+    ["2027-03-03", "Wed 3 Mar"],
+    ["2027-02-26", "Fri 26 Feb"],
+    ["2028-01-05", "Wed 5 Jan 2028"],
+    ["2026-01-05", "Mon 5 Jan 2026"],
+  ])("the heading for %s is %s", (day, want) => {
+    vi.stubEnv("TZ", timezone);
+    expect(dayHeading(day, today)).toBe(want);
   });
 
   test.each([
@@ -67,4 +80,9 @@ test.each(["done", "dropped"] as const)("a %s task shows only its plain Due date
   const t = task(1, "a", { status, do_at: "2027-02-20", due_at: "2027-02-26" });
   expect(doNote(t, today)).toBeNull();
   expect(dueNote(t, today)).toEqual({ text: "Due Fri 26 Feb", tone: "closed" });
+});
+
+test("tomorrow and yesterday can be in another year", () => {
+  expect(dayHeading("2028-01-01", "2027-12-31")).toBe("Tomorrow");
+  expect(dayHeading("2027-12-31", "2028-01-01")).toBe("Yesterday");
 });

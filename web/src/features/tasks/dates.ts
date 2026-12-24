@@ -41,3 +41,13 @@ export function dueNote(task: Task, today: string): DueNote | null {
   const when = days === 0 ? "today" : days === 1 ? "tomorrow" : `in ${days} days`;
   return { text: `Due ${when}`, tone: "warning" };
 }
+
+// dayHeading is the heading for a day's tasks: "Today", "Tomorrow",
+// "Yesterday" or the day itself.
+export function dayHeading(day: string, today: string): string {
+  const daysAhead = (Date.parse(day) - Date.parse(today)) / 86_400_000;
+  if (daysAhead === 0) return "Today";
+  if (daysAhead === 1) return "Tomorrow";
+  if (daysAhead === -1) return "Yesterday";
+  return formatDay(day, today);
+}

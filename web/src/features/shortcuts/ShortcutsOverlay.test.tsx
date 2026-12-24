@@ -29,6 +29,9 @@ test("lists every shortcut in six groups", () => {
     "Capture",
   ]);
   expect(rows("Go to")).toEqual(views.map((v) => `g${v.key}${v.title}`));
+  expect(rows("Go to")).toContain("gtToday");
+  expect(rows("Go to")).toContain("guUpcoming");
+  expect(rows("Move").join()).not.toMatch(/Today|Upcoming/);
   expect(rows("Move")).toEqual(
     views.filter((v) => v.list).map((v) => `${v.key}Move to ${v.title}`),
   );

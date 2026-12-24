@@ -11,6 +11,8 @@ type Props = {
   task: Task;
   // today is the day the view is for.
   today: string;
+  // hideDo leaves out the Do date.
+  hideDo?: boolean;
   selected: boolean;
   editing: boolean;
   // listLabel names the task's list, in views that mix lists.
@@ -33,6 +35,7 @@ type Props = {
 export function TaskRow({
   task,
   today,
+  hideDo,
   selected,
   editing,
   listLabel,
@@ -95,7 +98,7 @@ export function TaskRow({
           <p className={`truncate text-[15px] transition-colors ${titleStyles[task.status]}`}>
             {task.title}
           </p>
-          <DateNotes task={task} today={today} />
+          <DateNotes task={task} today={today} hideDo={hideDo} />
         </div>
         {listLabel && <span className="shrink-0 text-xs text-muted">{listLabel}</span>}
       </div>
