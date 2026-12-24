@@ -529,3 +529,60 @@ test("a captured task goes above tasks with a future Do date", async () => {
   expect(layout()).toEqual(["arrived", "undated", "captured", "future"]);
   expect(selectedTitle()).toBe("captured");
 });
+
+// Completed and Dropped
+
+const closedViews = [
+  ["completed", "done"],
+  ["dropped", "dropped"],
+] as const;
+
+function closed(id: number, title: string, status: "done" | "dropped", day: string) {
+  // The time is late in the evening in UTC, so a browser that used it in place
+  // of the server's day would get some of the headings wrong.
+  const at = `${day}T23:30:00.000000Z`;
+  return task(id, title, {
+    status,
+    completed_at: status === "done" ? at : null,
+    dropped_at: status === "dropped" ? at : null,
+    dates: dates({ closed_on: day }),
+  });
+}
+
+describe.each(["Pacific/Honolulu", "Pacific/Auckland"])("with the browser in %s", (timezone) => {
+  beforeEach(() => vi.stubEnv("TZ", timezone));
+  afterEach(() => vi.unstubAllEnvs());
+
+  test.each(closedViews)("%s groups tasks by day", async (id, status) => {
+    await show(id, [
+      closed(5, "a", status, "2027-03-01"),
+      closed(4, "b", status, "2027-03-01"),
+      closed(3, "c", status, "2027-02-28"),
+      closed(2, "d", status, "2027-02-26"),
+      closed(1, "e", status, "2026-01-05"),
+    ]);
+    expect(layout()).toEqual([
+      "# Today",
+      "a",
+      "b",
+      "# Yesterday",
+      "c",
+      "# Fri 26 Feb",
+      "d",
+      "# Mon 5 Jan 2026",
+      "e",
+    ]);
+  });
+});
+
+test.each(closedViews)("a task reopened in %s stays under its heading", async (id, status) => {
+  await show(id, [
+    closed(3, "a", status, "2027-03-01"),
+    closed(2, "b", status, "2027-02-28"),
+    closed(1, "c", status, "2027-02-28"),
+  ]);
+  vi.spyOn(tasksApi, "reopen").mockResolvedValue(task(2, "b"));
+  await pressOn("b", "o");
+  expect(layout()).toEqual(["# Today", "a", "# Yesterday", "b", "c"]);
+  expect(screen.getByText("b").className).not.toMatch(/line-through|text-muted/);
+});

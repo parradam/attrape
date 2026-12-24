@@ -21,7 +21,7 @@ type Props = {
   onShowShortcuts?: () => void;
 };
 
-// ViewPage lists the tasks in one view, under day headings in Upcoming. A task completed, dropped, reopened
+// ViewPage lists the tasks in one view, under day headings in Upcoming, Completed and Dropped. A task completed, dropped, reopened
 // or restored here stays in place, styled, until the next load, when the
 // server shows it in its new view. A moved task leaves the view straight away.
 //
@@ -382,5 +382,6 @@ export function ViewPage({
 // dayIn returns the day a task goes under in a view with day headings, or null
 // if the view has none.
 function dayIn(view: View, task: Task): string | null {
+  if (view.closed) return task.dates.closed_on;
   return view.id === "upcoming" ? task.dates.upcoming_on : null;
 }
