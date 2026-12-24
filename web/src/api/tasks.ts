@@ -19,16 +19,20 @@ export interface Task {
   do_at: string | null;
   due_at: string | null;
   completed_at: string | null;
+  dropped_at: string | null;
   created_at: string;
   updated_at: string;
 }
 
 // TaskState is the part of a task that moves and status changes affect. Undo
 // and redo put a task back to an earlier TaskState with tasksApi.revert.
-export type TaskState = Pick<Task, "status" | "list" | "completed_at" | "updated_at">;
+export type TaskState = Pick<
+  Task,
+  "status" | "list" | "completed_at" | "dropped_at" | "updated_at"
+>;
 
-export function stateOf({ status, list, completed_at, updated_at }: Task): TaskState {
-  return { status, list, completed_at, updated_at };
+export function stateOf({ status, list, completed_at, dropped_at, updated_at }: Task): TaskState {
+  return { status, list, completed_at, dropped_at, updated_at };
 }
 
 export const tasksApi = {

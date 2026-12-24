@@ -13,6 +13,7 @@ export function task(id: number, title: string, extra: Partial<Task> = {}): Task
     do_at: null,
     due_at: null,
     completed_at: null,
+    dropped_at: null,
     created_at: "2026-10-24T09:00:00.000000Z",
     updated_at: "2026-10-24T09:00:00.000000Z",
     ...extra,

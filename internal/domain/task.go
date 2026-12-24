@@ -60,6 +60,7 @@ type Task struct {
 	DoAt        *Date      `json:"do_at"`
 	DueAt       *Date      `json:"due_at"`
 	CompletedAt *time.Time `json:"completed_at"`
+	DroppedAt   *time.Time `json:"dropped_at"`
 	CreatedAt   time.Time  `json:"created_at"`
 	UpdatedAt   time.Time  `json:"updated_at"`
 }
@@ -116,8 +117,10 @@ func (t *Task) Drop(now time.Time) {
 	if t.Status != StatusOpen {
 		return
 	}
+	now = stamp(now)
 	t.Status = StatusDropped
-	t.UpdatedAt = stamp(now)
+	t.DroppedAt = &now
+	t.UpdatedAt = now
 }
 
 // Reopen marks a done or dropped task open again, back in its list. For a
@@ -128,6 +131,7 @@ func (t *Task) Reopen(now time.Time) {
 	}
 	t.Status = StatusOpen
 	t.CompletedAt = nil
+	t.DroppedAt = nil
 	t.UpdatedAt = stamp(now)
 }
 
@@ -152,6 +156,14 @@ func stamp(now time.Time) time.Time {
 	return now.UTC().Truncate(time.Microsecond)
 }
 
+func stampPtr(t *time.Time) *time.Time {
+	if t == nil {
+		return nil
+	}
+	s := stamp(*t)
+	return &s
+}
+
 func cleanTitle(title string) (string, error) {
 	title = strings.TrimSpace(title)
 	if title == "" {
@@ -166,26 +178,29 @@ type State struct {
 	Status      Status     `json:"status"`
 	List        List       `json:"list"`
 	CompletedAt *time.Time `json:"completed_at"`
+	DroppedAt   *time.Time `json:"dropped_at"`
 	UpdatedAt   time.Time  `json:"updated_at"`
 }
 
 // State returns the task's current State.
 func (t *Task) State() State {
-	return State{Status: t.Status, List: t.List, CompletedAt: t.CompletedAt, UpdatedAt: t.UpdatedAt}
+	return State{Status: t.Status, List: t.List, CompletedAt: t.CompletedAt, DroppedAt: t.DroppedAt, UpdatedAt: t.UpdatedAt}
 }
 
 // Equal reports whether two states are the same, comparing times as instants.
 func (s State) Equal(o State) bool {
 	return s.Status == o.Status && s.List == o.List &&
-		sameTime(s.CompletedAt, o.CompletedAt) && s.UpdatedAt.Equal(o.UpdatedAt)
+		sameTime(s.CompletedAt, o.CompletedAt) && sameTime(s.DroppedAt, o.DroppedAt) &&
+		s.UpdatedAt.Equal(o.UpdatedAt)
 }
 
 // Revert puts the task back from one State to another, exactly, for undo and
-// redo. It returns ErrChanged if the task's status, list or completed time no
-// longer match from, and ErrInvalidState if to isn't a state a task can be in
-// or isn't one a single change could reach from from: an open task moving
-// list, or a status change within one list. Either way the task is unchanged. A task edited since from keeps the time of
-// its edit; otherwise it gets to's updated time.
+// redo. It returns ErrChanged if the task's status, list, completed time or
+// dropped time no longer match from, and ErrInvalidState if to isn't a state a
+// task can be in or isn't one a single change could reach from from: an open
+// task moving list, or a status change within one list. Either way the task is
+// unchanged. A task edited since from keeps the time of its edit; otherwise it
+// gets to's updated time. Dates are never touched.
 func (t *Task) Revert(from, to State) error {
 	if err := to.valid(); err != nil {
 		return err
@@ -193,7 +208,8 @@ func (t *Task) Revert(from, to State) error {
 	if from.List != to.List && (from.Status != StatusOpen || to.Status != StatusOpen) {
 		return ErrInvalidState
 	}
-	if t.Status != from.Status || t.List != from.List || !sameTime(t.CompletedAt, from.CompletedAt) {
+	if t.Status != from.Status || t.List != from.List ||
+		!sameTime(t.CompletedAt, from.CompletedAt) || !sameTime(t.DroppedAt, from.DroppedAt) {
 		return ErrChanged
 	}
 	if t.UpdatedAt.Equal(from.UpdatedAt) {
@@ -201,33 +217,36 @@ func (t *Task) Revert(from, to State) error {
 	}
 	t.Status = to.Status
 	t.List = to.List
-	t.CompletedAt = nil
-	if to.CompletedAt != nil {
-		completed := stamp(*to.CompletedAt)
-		t.CompletedAt = &completed
-	}
+	t.CompletedAt = stampPtr(to.CompletedAt)
+	t.DroppedAt = stampPtr(to.DroppedAt)
 	return nil
 }
 
 // valid reports whether a task can be in s: a known status and list, an
-// updated time, and a completed time if and only if it's done.
+// updated time, a completed time if and only if it's done, and a dropped time
+// if and only if it's dropped.
 func (s State) valid() error {
 	if _, err := ParseList(string(s.List)); err != nil || s.UpdatedAt.IsZero() {
 		return ErrInvalidState
 	}
 	switch s.Status {
-	case StatusDone:
-		if s.CompletedAt == nil || s.CompletedAt.IsZero() {
-			return ErrInvalidState
-		}
-	case StatusOpen, StatusDropped:
-		if s.CompletedAt != nil {
-			return ErrInvalidState
-		}
+	case StatusOpen, StatusDone, StatusDropped:
 	default:
 		return ErrInvalidState
 	}
+	if !setOnlyIf(s.CompletedAt, s.Status == StatusDone) || !setOnlyIf(s.DroppedAt, s.Status == StatusDropped) {
+		return ErrInvalidState
+	}
 	return nil
+}
+
+// setOnlyIf reports whether t is a real time when want is true, and nil when
+// it's false.
+func setOnlyIf(t *time.Time, want bool) bool {
+	if !want {
+		return t == nil
+	}
+	return t != nil && !t.IsZero()
 }
 
 func sameTime(a, b *time.Time) bool {

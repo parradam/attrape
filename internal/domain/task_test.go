@@ -250,8 +250,8 @@ func TestRevert(t *testing.T) {
 	done := func(l List, completed, updated time.Time) State {
 		return State{Status: StatusDone, List: l, CompletedAt: timePtr(completed), UpdatedAt: updated}
 	}
-	dropped := func(l List, updated time.Time) State {
-		return State{Status: StatusDropped, List: l, UpdatedAt: updated}
+	dropped := func(l List, dropped, updated time.Time) State {
+		return State{Status: StatusDropped, List: l, DroppedAt: timePtr(dropped), UpdatedAt: updated}
 	}
 
 	tests := []struct {
@@ -262,14 +262,15 @@ func TestRevert(t *testing.T) {
 		{"redo a move", open(ListInbox, t0), open(ListWaiting, t2)},
 		{"undo a complete", done(ListNext, t2, t2), open(ListNext, t0)},
 		{"redo a complete keeps the first completed time", open(ListNext, t0), done(ListNext, t1, t1)},
-		{"undo a drop", dropped(ListSomeday, t2), open(ListSomeday, t0)},
+		{"undo a drop", dropped(ListSomeday, t2, t2), open(ListSomeday, t0)},
 		{"undo a reopen", open(ListNext, t2), done(ListNext, t0, t1)},
-		{"undo a restore", open(ListWaiting, t2), dropped(ListWaiting, t1)},
+		{"undo a restore", open(ListWaiting, t2), dropped(ListWaiting, t0, t1)},
+		{"redo a drop keeps the first dropped time", open(ListNext, t0), dropped(ListNext, t1, t1)},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			task := Task{Title: "Buy milk", Status: tt.from.Status, List: tt.from.List,
-				CompletedAt: tt.from.CompletedAt, UpdatedAt: tt.from.UpdatedAt}
+				CompletedAt: tt.from.CompletedAt, DroppedAt: tt.from.DroppedAt, UpdatedAt: tt.from.UpdatedAt}
 
 			if err := task.Revert(tt.from, tt.to); err != nil {
 				t.Fatalf("err = %v", err)
@@ -315,9 +316,9 @@ func TestRevertRefusesChangedTask(t *testing.T) {
 
 func TestRevertKeepsLaterEdit(t *testing.T) {
 	t2 := t1.Add(time.Hour)
-	from := State{Status: StatusDropped, List: ListNext, UpdatedAt: t1}
+	from := State{Status: StatusDropped, List: ListNext, DroppedAt: timePtr(t1), UpdatedAt: t1}
 	to := State{Status: StatusOpen, List: ListNext, UpdatedAt: t0}
-	task := Task{Title: "Buy milk", Status: from.Status, List: from.List, UpdatedAt: from.UpdatedAt}
+	task := Task{Title: "Buy milk", Status: from.Status, List: from.List, DroppedAt: from.DroppedAt, UpdatedAt: from.UpdatedAt}
 	if err := task.Edit("Buy oat milk", "", nil, nil, t2); err != nil {
 		t.Fatal(err)
 	}
@@ -347,7 +348,11 @@ func TestRevertRefusesInvalidState(t *testing.T) {
 		{"unknown list", State{Status: StatusOpen, List: "later", UpdatedAt: t0}},
 		{"done without a completed time", State{Status: StatusDone, List: ListNext, UpdatedAt: t0}},
 		{"open with a completed time", State{Status: StatusOpen, List: ListNext, CompletedAt: timePtr(t0), UpdatedAt: t0}},
-		{"dropped with a completed time", State{Status: StatusDropped, List: ListNext, CompletedAt: timePtr(t0), UpdatedAt: t0}},
+		{"dropped with a completed time", State{Status: StatusDropped, List: ListNext, CompletedAt: timePtr(t0), DroppedAt: timePtr(t0), UpdatedAt: t0}},
+		{"dropped without a dropped time", State{Status: StatusDropped, List: ListNext, UpdatedAt: t0}},
+		{"zero dropped time", State{Status: StatusDropped, List: ListNext, DroppedAt: &time.Time{}, UpdatedAt: t0}},
+		{"open with a dropped time", State{Status: StatusOpen, List: ListNext, DroppedAt: timePtr(t0), UpdatedAt: t0}},
+		{"done with a dropped time", State{Status: StatusDone, List: ListNext, CompletedAt: timePtr(t0), DroppedAt: timePtr(t0), UpdatedAt: t0}},
 		{"no updated time", State{Status: StatusOpen, List: ListInbox}},
 		{"zero completed time", State{Status: StatusDone, List: ListNext, CompletedAt: &time.Time{}, UpdatedAt: t0}},
 		{"done in another list", State{Status: StatusDone, List: ListWaiting, CompletedAt: timePtr(t0), UpdatedAt: t0}},
@@ -364,6 +369,82 @@ func TestRevertRefusesInvalidState(t *testing.T) {
 			if !task.State().Equal(from) {
 				t.Errorf("task changed: %+v", task.State())
 			}
+		})
+	}
+}
+
+func TestDroppedTime(t *testing.T) {
+	task, _ := NewTask("Buy milk", "", t0)
+	task.Drop(t1)
+	dropped := task.State()
+	if task.DroppedAt == nil || !task.DroppedAt.Equal(t1) {
+		t.Fatalf("after dropping, dropped_at = %v, want %v", task.DroppedAt, t1)
+	}
+
+	task.Reopen(t1.Add(time.Hour))
+	if task.DroppedAt != nil {
+		t.Errorf("after restoring, dropped_at = %v, want none", task.DroppedAt)
+	}
+
+	if err := task.Revert(task.State(), dropped); err != nil {
+		t.Fatal(err)
+	}
+	if task.DroppedAt == nil || !task.DroppedAt.Equal(t1) {
+		t.Errorf("after undoing the restore, dropped_at = %v, want %v", task.DroppedAt, t1)
+	}
+}
+
+func TestRevertRefusesChangedDroppedTime(t *testing.T) {
+	from := State{Status: StatusDropped, List: ListNext, DroppedAt: timePtr(t0), UpdatedAt: t0}
+	task := Task{Status: StatusDropped, List: ListNext, DroppedAt: timePtr(t1), UpdatedAt: t1}
+	to := State{Status: StatusOpen, List: ListNext, UpdatedAt: t0}
+	if err := task.Revert(from, to); !errors.Is(err, ErrChanged) {
+		t.Fatalf("err = %v, want %v", err, ErrChanged)
+	}
+	if task.Status != StatusDropped || !task.DroppedAt.Equal(t1) {
+		t.Errorf("task changed: %+v", task.State())
+	}
+}
+
+func TestChangesKeepDates(t *testing.T) {
+	doAt, dueAt := datePtr("2027-03-05"), datePtr("2027-03-09")
+	t2 := t1.Add(time.Hour)
+	tests := []struct {
+		name   string
+		start  func(*Task)
+		change func(*Task) error
+	}{
+		{"complete", func(*Task) {}, func(t *Task) error { t.Complete(t2); return nil }},
+		{"drop", func(*Task) {}, func(t *Task) error { t.Drop(t2); return nil }},
+		{"reopen", func(t *Task) { t.Complete(t1) }, func(t *Task) error { t.Reopen(t2); return nil }},
+		{"restore", func(t *Task) { t.Drop(t1) }, func(t *Task) error { t.Reopen(t2); return nil }},
+		{"move", func(*Task) {}, func(t *Task) error { return t.Move(ListWaiting, t2) }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			task, _ := NewTask("Book MOT", "", t0)
+			task.DoAt, task.DueAt = doAt, dueAt
+			tt.start(&task)
+			check := func(step string) {
+				t.Helper()
+				if !sameDate(task.DoAt, doAt) || !sameDate(task.DueAt, dueAt) {
+					t.Errorf("%s: dates = %v, %v, want unchanged", step, task.DoAt, task.DueAt)
+				}
+			}
+			before := task.State()
+			if err := tt.change(&task); err != nil {
+				t.Fatal(err)
+			}
+			check("done")
+			after := task.State()
+			if err := task.Revert(after, before); err != nil {
+				t.Fatal(err)
+			}
+			check("undone")
+			if err := task.Revert(before, after); err != nil {
+				t.Fatal(err)
+			}
+			check("redone")
 		})
 	}
 }
