@@ -11,9 +11,10 @@ Specs are numbered in build order. "Not in this spec" lists in specs point here 
 | 001e | Projects and areas, with Next Actions grouped by project and tasks without a project at the top | Next |
 | 001f | Tags and contexts | Planned |
 | 001g | Weekly review | Planned |
+| 001h | Quick switcher: ⌘K or Ctrl+K to jump to any view, project, area or tag, and to search the full text of tasks | Planned |
 
 ## Not yet placed
 - Who and since when for Waiting tasks
 - Reference material: decide whether it belongs in the app at all
-- Paging, search, manual ordering and bulk actions
+- Paging, manual ordering and bulk actions
 - Permanent delete (for now, Dropped is the bin)
